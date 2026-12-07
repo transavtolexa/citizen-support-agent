@@ -1,0 +1,17 @@
+{
+  "verified_raw_files": 6,
+  "fns_rows": 90,
+  "fns_unique_codes": 89,
+  "fns_repeated_codes": [
+    "0003.0008.0086.0562.0086"
+  ],
+  "law_articles": {
+    "law_59": 18,
+    "law_152": 30
+  },
+  "answer_sections": 14,
+  "answer_sections_by_source": {
+    "fns_appeals": 7,
+    "law_59": 7
+  }
+}

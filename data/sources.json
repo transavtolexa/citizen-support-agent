@@ -1,0 +1,54 @@
+[
+  {
+    "file": "raw/fns_data.csv",
+    "url": "https://data.nalog.ru/opendata/7707329152-inbox/data-20261001-structure-20261001.csv",
+    "downloaded_on": "2026-11-16",
+    "bytes": 12265,
+    "sha256": "1db2739b61314b47bcade1f8325d2d04d80bfb323ffdc27d37a1ce82efd9fdeb",
+    "content_type": "application/octet-stream",
+    "source_id": "fns_data"
+  },
+  {
+    "file": "raw/fns_structure.csv",
+    "url": "https://data.nalog.ru/opendata/7707329152-inbox/structure-20261001.csv",
+    "downloaded_on": "2026-11-16",
+    "bytes": 275,
+    "sha256": "dc81b8d18b6718ba59f0443f8eb3e0918630af0cd5be7158e02623bb2ade2e4a",
+    "content_type": "application/octet-stream",
+    "source_id": "fns_structure"
+  },
+  {
+    "file": "raw/fns_passport.html",
+    "url": "https://www.nalog.gov.ru/opendata/7707329152-inbox/",
+    "downloaded_on": "2026-11-16",
+    "bytes": 102162,
+    "sha256": "8c2067bfec6aae6f8922507e1190af6316eb0a8b0eb0abf500b38b8948c827fe",
+    "content_type": "text/html; charset=utf-8",
+    "source_id": "fns_passport"
+  },
+  {
+    "file": "raw/fns_appeals.html",
+    "url": "https://www.nalog.gov.ru/rn77/apply_fts/obr/",
+    "downloaded_on": "2026-11-16",
+    "bytes": 82812,
+    "sha256": "7b35f27e17fb333b4bd3f2d8397466ba3e3b2acfbad0b8f134a75cbd2379cde7",
+    "content_type": "text/html; charset=utf-8",
+    "source_id": "fns_appeals"
+  },
+  {
+    "file": "raw/law_59.pdf",
+    "url": "https://minobrnauki.gov.ru/open_ministry/gossluzhba/entry/files/%D0%A4%D0%B5%D0%B4%D0%B5%D1%80%D0%B0%D0%BB%D1%8C%D0%BD%D1%8B%D0%B9%20%D0%B7%D0%B0%D0%BA%D0%BE%D0%BD%20%D0%BE%D1%82%2002.05.2006%20N%2059-%D0%A4%D0%97%20%28%D1%80%D0%B5%D0%B4.%20%D0%BE%D1%82%2028.12.2024%29.pdf",
+    "downloaded_on": "2026-11-16",
+    "bytes": 187059,
+    "sha256": "8d42e62330ad1139dd8e34cf40c4789dab5443500956b506f12c6d499f0e5f20",
+    "source_id": "law_59"
+  },
+  {
+    "file": "raw/law_152.pdf",
+    "url": "https://m.minobrnauki.gov.ru/open_ministry/gossluzhba/entry/files/%D0%A4%D0%B5%D0%B4%D0%B5%D1%80%D0%B0%D0%BB%D1%8C%D0%BD%D1%8B%D0%B9%20%D0%B7%D0%B0%D0%BA%D0%BE%D0%BD%20%D0%BE%D1%82%2027.07.2006%20N%20152-%D0%A4%D0%97%20%28%D1%80%D0%B5%D0%B4.%20%D0%BE%D1%82%2024.06.2025.pdf",
+    "downloaded_on": "2026-11-16",
+    "bytes": 526151,
+    "sha256": "671c09f6525d4dd90ba65823394b6b2ff7ce1cc167656447dc0909ca3b0b469b",
+    "source_id": "law_152"
+  }
+]

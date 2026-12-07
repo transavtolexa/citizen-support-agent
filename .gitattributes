@@ -1,0 +1,5 @@
+# The manifest hashes are computed over the original bytes.
+data/raw/** -text
+data/evaluation/*.jsonl text eol=lf
+data/prepared/seed_cases.jsonl text eol=lf
+data/processed/*.json text eol=lf

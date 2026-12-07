@@ -1,0 +1,4 @@
+"field name","english description","russian description","format"
+"GA","Code","Код","text"
+"GB","Title of the document subject","Наименование тематики документа","text"
+"G1"," Number of requests","Кол-во обращений","integer"
