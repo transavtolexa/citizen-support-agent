@@ -1,0 +1,13 @@
+**
+!requirements.txt
+!alembic.ini
+!backend
+!backend/src
+!backend/src/**
+!backend/migrations
+!backend/migrations/**
+!data
+!data/knowledge
+!data/knowledge/sources.json
+**/__pycache__
+**/*.pyc

@@ -1,3 +1,21 @@
+x-service: &service
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  init: true
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  environment: &runtime
+    DATABASE_URL: postgresql+asyncpg://citizen:citizen@db:5432/citizen
+    LLM_API_KEY: ${LLM_API_KEY:-}
+    EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
+    CLOUD_PARALLELISM: ${CLOUD_PARALLELISM:-18}
+    WORKER_PARALLELISM: ${WORKER_PARALLELISM:-12}
+    MAX_PENDING: ${MAX_PENDING:-120}
+
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -15,5 +33,60 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  migrate:
+    <<: *service
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://citizen:citizen@db:5432/citizen
+    command: alembic upgrade head
+  index:
+    <<: *service
+    restart: "on-failure:3"
+    command: python -m citizen_support.retrieval.index
+    volumes:
+      - originals:/app/data/knowledge/raw
+      - processed:/app/data/knowledge/processed
+  api:
+    <<: *service
+    command: uvicorn citizen_support.api.main:app --host 0.0.0.0 --port 8000 --no-access-log --timeout-graceful-shutdown 5
+    environment:
+      <<: *runtime
+      OPERATOR_FILE: /run/citizen/operator_password
+    volumes:
+      - access:/run/citizen
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://127.0.0.1:8000/health',timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  worker:
+    <<: *service
+    command: python -m citizen_support.workers.runner
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time;assert time.time()-os.stat('/tmp/citizen-worker-ready').st_mtime<20"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","wget","-q","--spider","http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   database:
+  originals:
+  processed:
+  access:
