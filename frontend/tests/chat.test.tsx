@@ -106,3 +106,68 @@ test('разделяет черновики чатов и отклоняет о�
   await user.click(await screen.findByRole('link', { name: /Как узнать ИНН/ }))
   expect(screen.getByLabelText('Ваш вопрос')).toHaveValue('Черновик')
 })
+
+test('останавливает генерацию и не отправляет черновик вместо команды отмены', async () => {
+  data.conversation.stage = 'verifying'
+  const user = userEvent.setup()
+  let cancelled = 0
+  server.use(
+    http.post('/api/v1/conversations/12/cancel', () => {
+      cancelled++
+      data.conversation.stage = null
+      data.items.push(message({ id: 3, role: 'system', text: 'Подготовка ответа остановлена.' }))
+      return HttpResponse.json({ ok: true })
+    }),
+  )
+  renderApp('/chat/12')
+  await screen.findByText('Проверяю ответ…')
+  await user.type(screen.getByLabelText('Ваш вопрос'), 'Новый текст{Enter}')
+  expect(cancelled).toBe(0)
+  await user.click(screen.getByLabelText('Остановить'))
+  await screen.findByText('Подготовка ответа остановлена.')
+  expect(cancelled).toBe(1)
+  expect(screen.getByLabelText('Ваш вопрос')).toHaveValue('Новый текст')
+})
+
+test('показывает статус передачи только после проверки серверной истории', async () => {
+  const user = userEvent.setup()
+  let requests = 0
+  server.use(
+    http.post('/api/v1/conversations/12/handoff', () => {
+      requests++
+      return HttpResponse.error()
+    }),
+  )
+  renderApp('/chat/12')
+  await screen.findByText('Чат с помощником')
+  await user.click(screen.getByLabelText('Позвать оператора'))
+  await screen.findByRole('alert')
+  expect(screen.queryByText(/Ожидает оператора · №/)).toBeNull()
+  data.conversation.status = 'waiting'
+  await user.click(screen.getByText('Проверить статус'))
+  expect(await screen.findByText('Ожидает оператора · № 1')).toBeVisible()
+  expect(requests).toBe(1)
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('открывает предыдущую страницу истории по идентификатору старейшего сообщения', async () => {
+  const user = userEvent.setup()
+  data.items = [message({ id: 100 })]
+  data.has_more = true
+  server.use(
+    http.get('/api/v1/conversations/12/messages', ({ request }) => {
+      if (new URL(request.url).searchParams.get('before') === '100')
+        return HttpResponse.json({
+          conversation: data.conversation,
+          items: [message({ text: 'Ранний вопрос' })],
+          has_more: false,
+        })
+      return HttpResponse.json(data)
+    }),
+  )
+  renderApp('/chat/12')
+  await user.click(await screen.findByText('Ранние сообщения'))
+  expect(await screen.findByText('Ранний вопрос')).toBeVisible()
+  expect(screen.getByText('Как узнать свой ИНН?')).toBeVisible()
+  expect(screen.queryByText('Ранние сообщения')).toBeNull()
+})

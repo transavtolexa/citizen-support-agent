@@ -86,6 +86,7 @@ export function Chat({ session, id, reconnecting }: Props & { reconnecting: bool
   const canSend = !closed && !busy && !pending && !unavailable
   const last = mutation.variables
   const home = !id && !pendingText
+  const confirmed = last?.action === 'handoff' && (waiting || active || closed)
   return (
     <>
       <Header session={session} mobileMenu={<MobileHistory session={session} id={id} />}>
@@ -207,7 +208,7 @@ export function Chat({ session, id, reconnecting }: Props & { reconnecting: bool
             </Thread>
           )}
           <div id="dock">
-            {mutation.error && last && (
+            {mutation.error && last && !confirmed && (
               <ErrorNote error={mutation.error} retry={() => perform(last.action, last.text)}>
                 {last.action === 'handoff' && (
                   <>
