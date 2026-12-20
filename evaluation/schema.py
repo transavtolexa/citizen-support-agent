@@ -65,20 +65,23 @@ class Case(Record):
     tags: list[str] = Field(default_factory=list)
 
 
-class Prediction(Routing):
+class Answer(Routing):
     task_id: int = Field(ge=1)
     summary: str
     decision: Decision
     escalation_reason: str | None
     reply: str
     sources: list[str]
-    retrieved: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
         if self.decision == "ESCALATE" and not self.escalation_reason:
             raise ValueError("Missing explanation")
         return self
+
+
+class Prediction(Answer):
+    retrieved: list[str] = Field(default_factory=list)
 
 
 class Turn(Record):

@@ -99,7 +99,12 @@ def score(
                 timely &= bool(match and timeline.get(match.task_id) == 1 + len(goal.clarify))
             if goal.decision == "ANSWER":
                 answers += 1
-                valid &= bool(match and match.supported and after and after.sources)
+                valid &= bool(
+                    match
+                    and match.supported
+                    and after
+                    and any(s.startswith("https://") for s in after.sources)
+                )
                 good_answers &= valid
                 if mode == "agent":
                     retrieval.append(
