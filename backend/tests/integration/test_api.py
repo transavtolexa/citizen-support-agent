@@ -184,7 +184,8 @@ async def test_queue_priority_and_fifo(clients: list[httpx.AsyncClient]) -> None
     user, a, _ = clients
     expected = []
     cids = []
-    tag = uuid4().hex[:8]
+    # A numerical run of six or more digits is intentionally masked as personal data.
+    tag = uuid4().hex[:8].translate(str.maketrans("0123456789", "ghijklmnop"))
     for text in (
         "Позовите оператора",
         "Позовите оператора",

@@ -115,3 +115,37 @@ async def test_limited_retries_and_breaker(apis, monkeypatch):
         with pytest.raises(cloud.CloudError):
             await cloud.generate("instruction", "question", Example)
     assert chat.await_count == 5
+
+
+@pytest.mark.parametrize(("http", "attempts"), [(429, 3), (503, 3), (401, 1)])
+async def test_provider_http_failures_are_bounded_and_redacted(apis, monkeypatch, http, attempts):
+    import httpx2
+    from openai import APIStatusError
+
+    chat, _ = apis
+    monkeypatch.setattr(cloud, "_breakers", {"llm": cloud.Breaker()})
+    monkeypatch.setattr(cloud.asyncio, "sleep", AsyncMock())
+    request = httpx2.Request("POST", "https://example.invalid/mock")
+    response = httpx2.Response(http, request=request)
+    chat.side_effect = APIStatusError("sensitive_body", response=response, body=None)
+    with cloud.measure_usage() as usage, pytest.raises(cloud.CloudError) as err:
+        await cloud.generate("internal", "synthetic", Example)
+    assert chat.await_count == usage.llm_calls == attempts
+    assert usage.metered_calls == 0 and "sensitive_body" not in str(err.value)
+
+
+async def test_budgeted_failure_remains_reserved_and_never_retries(apis, monkeypatch, tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    chat, _ = apis
+    path = tmp_path / "ledger"
+    monkeypatch.setattr(settings, "cloud_ledger_file", path)
+    monkeypatch.setattr(cloud, "_breakers", {"llm": cloud.Breaker()})
+    chat.side_effect = TimeoutError()
+    with pytest.raises(cloud.CloudError):
+        await cloud.generate("internal", "synthetic", Example)
+    assert chat.await_count == 1 and chat.call_args.kwargs["max_tokens"] == 2048
+    with closing(sqlite3.connect(path)) as db:
+        amount, cost = db.execute("SELECT reserved,actual FROM charges").fetchone()
+        assert amount > 0 and cost is None
