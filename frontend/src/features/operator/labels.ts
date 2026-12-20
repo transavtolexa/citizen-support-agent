@@ -108,6 +108,7 @@ export const topics: Record<string, Topic> = {
       COMPLAINT: 'Жалоба',
       APPOINTMENT: 'Запись на приём',
       CONTACTS: 'Контакты',
+      LETTER: 'Правила рассмотрения обращений',
     },
   },
   OTHER: {

@@ -61,7 +61,7 @@ function List({ id, close, search }: { id: number; close?: () => void; search: s
   })
   const items = history.data?.pages.flatMap((page) => page.items) ?? []
   return (
-    <nav id="history" aria-label="История диалогов">
+    <nav className="history" aria-label="История диалогов">
       {history.isPending && <Loading />}
       {history.error && <ErrorNote error={history.error} retry={() => history.refetch()} />}
       {history.isSuccess && !items.length && (
@@ -128,7 +128,7 @@ export function HistoryPanel({
         <h2>История</h2>
         <Button
           variant="icon"
-          id="searchToggle"
+          className="searchToggle"
           aria-label="Поиск по истории"
           aria-expanded={visible}
           onClick={() => {
@@ -144,7 +144,7 @@ export function HistoryPanel({
           autoFocus
           type="search"
           maxLength={150}
-          id="search"
+          className="historySearch"
           placeholder="Поиск по диалогам"
           aria-label="Поиск по диалогам"
           value={search}

@@ -48,7 +48,9 @@ export function Sources({
               title={source.section || 'Откроется в новой вкладке'}
             >
               <BookOpen />
-              <span>{source.title}</span>
+              <span>
+                {source.title.startsWith('ФНС') ? source.title : 'ФНС России · ' + source.title}
+              </span>
               <ArrowUpRight />
             </a>
             {showEvidence && (
