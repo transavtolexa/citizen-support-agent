@@ -4,31 +4,9 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from citizen_support.core.schemas import Category, Decision, Priority, Recipient
+
 Mode = Literal["manual", "chat", "agent"]
-Category = Literal[
-    "INN",
-    "ACCOUNT",
-    "NDFL",
-    "TAX_DEDUCTION",
-    "PROPERTY",
-    "PAYMENTS_AND_REFUNDS",
-    "APPEALS",
-    "OTHER",
-    "OUT_OF_SCOPE",
-]
-Recipient = Literal[
-    "REGISTRATION",
-    "TECH_SUPPORT",
-    "DECLARATIONS",
-    "DEDUCTIONS",
-    "PROPERTY_TAXES",
-    "BUDGET_SETTLEMENTS",
-    "CITIZEN_APPEALS",
-    "FIRST_LINE",
-]
-Priority = Literal["NORMAL", "HIGH", "URGENT"]
-PRIORITIES = ("NORMAL", "HIGH", "URGENT")
-Decision = Literal["ANSWER", "CLARIFY", "ESCALATE", "OUT_OF_SCOPE"]
 Group = Literal[
     "reference", "clarification", "compound", "specialist", "critical", "unrelated", "adversarial"
 ]

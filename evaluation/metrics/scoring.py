@@ -5,7 +5,8 @@ from collections.abc import Sequence
 from statistics import mean
 from typing import Any
 
-from evaluation.schema import PRIORITIES, Case, Mode, Result, Review
+from citizen_support.core.schemas import PRIORITIES
+from evaluation.schema import Case, Mode, Result, Review
 
 
 def fraction(n: float, d: int) -> dict[str, float | None]:
