@@ -343,6 +343,65 @@ async def test_repeated_handoffs_acknowledge_each_input_once(
     await post(user, f"conversations/{cid}/close")
 
 
+async def test_new_question_in_queue_can_use_hybrid_search_and_verified_generation(
+    clients: list[httpx.AsyncClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from pydantic import SecretStr
+
+    from citizen_support.agent.evidence import Proposals, Verdicts
+    from citizen_support.agent.planning import local_plan
+    from citizen_support.agent.policy import Plan
+    from citizen_support.core.config import settings
+    from citizen_support.integrations import cloud
+
+    question = "Куда обратиться за регистрационной картой для входа в личный кабинет ФНС?"
+    reply = "За регистрационной картой обратитесь в инспекцию, обслуживающую физических лиц."
+    calls = []
+
+    async def generate(system, prompt, schema):
+        calls.append(schema)
+        if schema is Plan:
+            return Plan(intents=local_plan(question, []))
+        [item] = json.loads(prompt)
+        if schema is Proposals:
+            passage, key = next(
+                (s, key)
+                for s in item["passages"]
+                for key, text in s["paragraphs"].items()
+                if "регистрационной карты" in text and "инспекциях" in text
+            )
+            result = {"claims": [{"text": reply, "source_id": passage["source_id"], "quote": key}]}
+        else:
+            assert schema is Verdicts
+            assert "регистрационной карты" in item["claims"][0]["quote"]
+            result = {"supported": [True], "applicable": True}
+        return schema.model_validate(
+            {"answers": [dict(result, task_id=item["task_id"], complete=True, conflict=False)]}
+        )
+
+    user, op, _ = clients
+    cid = (await post(user, "conversations")).json()["id"]
+    path = f"conversations/{cid}/messages"
+    await post(user, path, text="Позовите оператора")
+    aid = (await user.get(path)).json()["conversation"]["appeal_id"]
+    monkeypatch.setattr(settings, "llm_api_key", SecretStr("fake"))
+    monkeypatch.setattr(cloud, "generate", generate)
+    assert (await post(user, path, text=question)).status_code == 200
+    await step()
+    thread = (await user.get(path)).json()
+    assert calls == [Plan, Proposals, Verdicts]
+    assert thread["conversation"]["status"] == "waiting"
+    assert thread["conversation"]["appeal_id"] == aid
+    message = thread["items"][-1]
+    assert message["role"] == "agent" and message["text"] == reply
+    assert message["sources"][0]["url"].endswith("/lk-account/")
+    card = (await op.get(f"operator/appeals/{aid}")).json()
+    assert [task["decision"] for task in card["tasks"]] == ["ESCALATE", "ANSWER"]
+    await post(user, f"conversations/{cid}/close")
+
+
 async def test_worker_handoff_keeps_verifier_diagnostics_in_operator_card(
     clients: list[httpx.AsyncClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
