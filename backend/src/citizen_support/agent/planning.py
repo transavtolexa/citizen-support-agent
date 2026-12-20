@@ -247,12 +247,13 @@ def _action(value: str, sub: str, year: int | None, region: str | None) -> tuple
             "На какой вид вычета вы рассчитываете? Например, за обучение, лечение или покупку жилья.",
         )
     if sub == "BENEFITS" and not re.search("где|проверить|найти|сервис|посмотреть", value, re.I):
+        subject = "ставку" if re.search("ставк", value, re.I) else "льготу"
         if not region and not year:
-            return "clarify", "Для какого региона и налогового периода нужно проверить льготу?"
+            return "clarify", f"Для какого региона и налогового периода нужно проверить {subject}?"
         if not region:
-            return "clarify", "Для какого региона нужно проверить льготу?"
+            return "clarify", f"Для какого региона нужно проверить {subject}?"
         if not year:
-            return "clarify", "За какой налоговый период нужно проверить льготу?"
+            return "clarify", f"За какой налоговый период нужно проверить {subject}?"
     if sub == "EDUCATION":
         who = re.search(
             r"сво[её]|за себя|себ[яе]|лично\b|реб[её]н|сын|доч|супруг|брат|сестр", value, re.I

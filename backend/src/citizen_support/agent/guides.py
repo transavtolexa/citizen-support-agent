@@ -10,6 +10,10 @@ _DEDUCTION = (
     r"(?:социального |налогового )?вычета)"
 )
 _PERIOD = r" (?:за |в )?(20\d\d)(?: год[ау]?| г)?"
+_DECLINED_HANDOFF = re.compile(
+    r"^(?:мне )?(?:не нужен (?:оператор|специалист)|(?:оператор|специалист) не нужен|"
+    r"без (?:оператора|специалиста)|не (?:зовите|подключайте) (?:оператора|специалиста)) "
+)
 _PAY_FOR_OTHER = re.compile(
     r"(?:как|можно ли|могу ли я) (?:за|о|у)платить налог(?:и)? за "
     r"(?:другого человека|другое (?:физическое )?лицо|родственника)"
@@ -68,6 +72,8 @@ def guide_for(text: str, task: Task) -> str | None:
         return None
     document, pattern = route
     words = " ".join(re.findall(r"\w+", text.casefold().replace("ё", "е")))
+    # Strip only a standalone opt-out. The remaining question must still match in full.
+    words = _DECLINED_HANDOFF.sub("", words)
     words = re.sub(r"^(?:подскажите )?(?:пожалуйста )?", "", words)
     if document == "declaration_online" and task.year is None and _FIRST_FILING.fullmatch(words):
         return "declaration"

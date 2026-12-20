@@ -18,6 +18,10 @@ from citizen_support.agent.policy import make_task
             "treatment",
         ),
         ("Где проверить свой ИНН?", "inn"),
+        ("Не нужен оператор, как узнать ИНН?", "inn"),
+        ("Не подключайте специалиста, где проверить свой ИНН?", "inn"),
+        ("Не нужен оператор, как узнать ИНН ребёнка?", None),
+        ("Оператор не нужен для входа? Как узнать ИНН?", None),
         ("Как узнать, есть ли у меня задолженность по налогам?", "ens"),
         ("Как записаться на приём в налоговую инспекцию?", "appointment"),
         ("Не могу войти в личный кабинет", None),
@@ -45,6 +49,11 @@ def test_wrong_category_period_and_region_block_shortcut():
         {"requires_human": True},
     ):
         assert guide_for(q, task.model_copy(update=patch)) is None
+
+
+def test_missing_region_preserves_the_requested_information():
+    [rate] = local_plan("Какая ставка земельного налога за 2025 год?", [])
+    assert "ставку" in rate.question and "льготу" not in rate.question
 
 
 @pytest.mark.parametrize(
