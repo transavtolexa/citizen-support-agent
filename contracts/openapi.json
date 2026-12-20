@@ -244,6 +244,10 @@
             "title": "Has More",
             "type": "boolean"
           },
+          "has_operator_reply": {
+            "title": "Has Operator Reply",
+            "type": "boolean"
+          },
           "messages": {
             "items": {
               "$ref": "#/components/schemas/Message"
@@ -317,6 +321,7 @@
           "operator",
           "mine",
           "tasks",
+          "has_operator_reply",
           "messages",
           "has_more"
         ],

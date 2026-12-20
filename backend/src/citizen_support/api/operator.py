@@ -55,7 +55,10 @@ async def card(
         item = await registry.get_card(db, aid, actor.id)
         messages, more = await history(db, item.conversation_id, before, limit)
         return Details(
-            **dict(item), messages=[Message.model_validate(r) for r in messages], has_more=more
+            **dict(item),
+            has_operator_reply=await registry.has_reply(db, item.conversation_id, aid),
+            messages=[Message.model_validate(r) for r in messages],
+            has_more=more,
         )
 
 

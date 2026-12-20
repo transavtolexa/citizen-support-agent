@@ -65,6 +65,7 @@ test('UC-05 в двух браузерных сессиях от первого 
     await expect(operator.getByRole('article')).toHaveCount(3)
     await operator.getByRole('button', { name: 'Взять в работу' }).click()
     await expect(page.getByText(/Оператор подключён · Анна/)).toBeVisible()
+    await expect(operator.getByRole('button', { name: 'Завершить' })).toBeDisabled()
     const first = operator.getByRole('article').first()
     await first.getByLabel('Приоритет').selectOption('HIGH')
     await first
@@ -75,6 +76,7 @@ test('UC-05 в двух браузерных сессиях от первого 
     await first.getByRole('button', { name: 'Вставить в ответ' }).click()
     await operator.getByLabel('Отправить ответ').click()
     await expect(page.getByText(/Подскажите, когда вы подали заявление/)).toHaveCount(1)
+    await expect(operator.getByRole('button', { name: 'Завершить' })).toBeEnabled()
     await page.getByLabel('Ваш вопрос').fill('В октябре.')
     await page.getByRole('button', { name: 'Отправить', exact: true }).click()
     await expect(operator.getByText('В октябре.')).toBeVisible()

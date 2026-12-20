@@ -105,6 +105,7 @@ export interface Appeal {
 }
 
 export interface AppealDetails extends Appeal {
+  has_operator_reply: boolean
   messages: Message[]
   has_more: boolean
 }

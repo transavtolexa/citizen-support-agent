@@ -28,6 +28,7 @@ export function task(): Task {
 export function appeal(): AppealDetails {
   return {
     appeal_id: 1,
+    has_operator_reply: false,
     conversation_id: 12,
     created_at: '2026-03-26T14:00:00Z',
     queued_at: '2026-03-26T14:00:31Z',

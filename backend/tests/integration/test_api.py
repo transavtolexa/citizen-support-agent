@@ -171,6 +171,10 @@ async def test_immediate_claim_and_session_expiry(
     assert await take() is None
     assert (await b.get(url)).json()["status"] == "WAITING_FOR_OPERATOR"
     assert (await post(b, url + "/claim")).status_code == 200
+    assert not (await b.get(url)).json()["has_operator_reply"]
+    assert (await post(b, url + "/resolve")).status_code == 409
+    assert (await post(b, url + "/messages", text="Спасибо за уточнение.")).status_code == 200
+    assert (await b.get(url)).json()["has_operator_reply"]
     assert (await post(b, url + "/resolve")).status_code == 200
 
 

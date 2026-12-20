@@ -198,8 +198,22 @@ async def send_reply(
     await event(db, cid, "operator.message")
 
 
+async def has_reply(db: AsyncConnection, cid: int, aid: int) -> bool:
+    return bool(
+        await scalar(
+            db,
+            """SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=:cid
+           AND appeal_id=:aid AND role='operator')""",
+            cid=cid,
+            aid=aid,
+        )
+    )
+
+
 async def resolve(db: AsyncConnection, aid: int, actor: str) -> None:
     cid = await owned(db, aid, actor)
+    if not await has_reply(db, cid, aid):
+        raise HTTPException(409, "Сначала отправьте ответ гражданину.")
     await run(db, "UPDATE appeals SET status='RESOLVED_BY_OPERATOR' WHERE id=:aid", aid=aid)
     await run(db, "UPDATE conversations SET status='closed' WHERE id=:cid", cid=cid)
     await append_message(db, cid, "system", "Оператор завершил обращение. Диалог закрыт.")

@@ -78,7 +78,11 @@ function Details({ id, view, showChat, pin }: DetailsProps) {
               description="Проверьте, что все задачи разобраны. Диалог останется в реестре. Отправить новое сообщение после завершения будет нельзя."
               onConfirm={resolve}
             >
-              <Button size="sm" disabled={pending}>
+              <Button
+                size="sm"
+                disabled={pending || !appeal.has_operator_reply}
+                title={appeal.has_operator_reply ? undefined : 'Сначала отправьте ответ гражданину'}
+              >
                 Завершить
               </Button>
             </Confirm>

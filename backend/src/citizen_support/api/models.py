@@ -93,6 +93,7 @@ class Appeal(BaseModel):
 
 
 class Details(Appeal):
+    has_operator_reply: bool
     messages: list[Message]
     has_more: bool
 
