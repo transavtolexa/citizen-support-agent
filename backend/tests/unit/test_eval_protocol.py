@@ -1,0 +1,143 @@
+"""Small synthetic fixtures test file exchange only. They are never published as measurements."""
+
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from pydantic import SecretStr
+
+from citizen_support.core.config import settings
+from evaluation.dataset import dataset, read_rows
+from evaluation.experiments import protocol, review
+from evaluation.schema import Match, Prediction, Result, Review, Turn
+
+
+@pytest.fixture
+def prepared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    run = tmp_path / "test"
+    monkeypatch.setattr(settings, "llm_api_key", SecretStr(""))
+    monkeypatch.setattr(settings, "embedding_api_key", SecretStr(""))
+    protocol._package(run, "dev", dataset("dev"), "revision", [], None)
+    return run
+
+
+def test_manual_package_hides_reference_and_cannot_overwrite(prepared: Path) -> None:
+    questions = [
+        json.loads(line)
+        for line in (prepared / "manual" / "questions.jsonl").read_text().splitlines()
+    ]
+    assert len(questions) == 36
+    assert all(set(q) == {"id", "user"} for q in questions)
+    assert protocol.manifest(prepared)["demo"] is True
+    with pytest.raises(FileExistsError):
+        protocol._package(prepared, "dev", dataset("dev"), "revision", [], None)
+    with pytest.raises(ValueError):
+        protocol.directory("../escape")
+
+
+async def test_real_experiments_never_substitute_a_demo(prepared: Path) -> None:
+    with pytest.raises(ValueError, match="real keys"):
+        await protocol.automatic(prepared, "agent")
+    assert not (prepared / "agent.jsonl").exists()
+
+
+async def test_automatic_capture_checks_corpus_and_output_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = tmp_path / "fixture"
+    monkeypatch.setattr(settings, "llm_api_key", SecretStr("test-only-key"))
+    monkeypatch.setattr(settings, "embedding_api_key", SecretStr("test-only-key"))
+    c = dataset("dev")[0]
+    monkeypatch.setattr(protocol, "snapshot", AsyncMock(return_value=("rev", [])))
+    monkeypatch.setattr(protocol, "dataset", lambda _: [c])
+    monkeypatch.setattr(
+        protocol,
+        "run_case",
+        AsyncMock(return_value=Result(id=c.id, turns=[], error="TimeoutError")),
+    )
+    await protocol.prepare(run, "dev", None)
+    assert "test-only-key" not in (run / "run.json").read_text()
+    await protocol.automatic(run, "chat")
+    row = read_rows(run / "chat.jsonl", Result)[0]
+    assert row.id == c.id and row.error == "TimeoutError"
+    with pytest.raises(FileExistsError):
+        await protocol.automatic(run, "chat")
+    monkeypatch.setattr(protocol, "snapshot", AsyncMock(side_effect=[("rev", []), ("changed", [])]))
+    with pytest.raises(ValueError, match="changed"):
+        await protocol.automatic(run, "agent")
+    assert (run / "agent.partial").exists() and not (run / "agent.jsonl").exists()
+
+
+def test_manual_import_blinding_and_judgment_integrity(prepared: Path) -> None:
+    c = dataset("dev")[0]
+    task = Prediction(
+        task_id=1,
+        category="APPEALS",
+        subcategory="APPEAL",
+        recipient="CITIZEN_APPEALS",
+        summary="Пример",
+        priority="NORMAL",
+        priority_reason="Нет риска",
+        decision="ANSWER",
+        reply="Ответ",
+        sources=["https://www.nalog.gov.ru/"],
+        escalation_reason=None,
+        retrieved=["letter"],
+    )
+    raw = prepared / "participant.jsonl"
+    protocol.write(
+        raw,
+        [
+            {
+                "id": c.id,
+                "turns": [
+                    {
+                        "user": c.prompt,
+                        "tasks": [task.model_dump(exclude={"retrieved"})],
+                        "seconds": 2,
+                        "operator_seconds": 1,
+                    }
+                ],
+            }
+        ],
+    )
+    assert protocol.import_human(prepared, raw, preview=True) == []
+    protocol.import_human(prepared, raw, preview=False)
+    assert len(read_rows(prepared / "manual.jsonl", Result)) == 36
+    turn = Turn(user=c.prompt, seconds=1, tasks=[task])
+    result = Result(id=c.id, turns=[turn], usage={"llm_calls": 1})
+    for name in ("chat", "agent"):
+        protocol.write(prepared / f"{name}.jsonl", [result])
+    review.blind(prepared, ["chat", "agent", "manual"])
+    packet = [
+        json.loads(line) for line in (prepared / "review" / "items.jsonl").read_text().splitlines()
+    ]
+    assert len(packet) == 3
+    assert len({row["blind_id"] for row in packet}) == 3
+    assert all(set(row) == {"blind_id", "turns", "reference"} for row in packet)
+    assert packet[0]["turns"] == packet[1]["turns"] == packet[2]["turns"]
+    assert "retrieved" not in packet[0]["turns"][0]["tasks"][0]
+    ratings = prepared / "ratings.jsonl"
+    protocol.write(
+        ratings,
+        [
+            Review(
+                blind_id=row["blind_id"],
+                matches=[
+                    Match(goal=1, task_id=1, correct=False, supported=False, understandable=True)
+                ],
+                useful_turn=None,
+                solved=False,
+            )
+            for row in packet
+        ],
+    )
+    metrics = review.report(prepared, ratings)["metrics"]
+    assert metrics["manual"]["all"]["automation"]["numerator"] == 0
+    assert metrics["agent"]["all"]["n"] == 36
+    assert metrics["agent"]["all"]["technical_errors"]["numerator"] == 35
+    assert metrics["chat"]["all"]["correct_automation"]["numerator"] == 0
+    (prepared / "agent.jsonl").write_text("")
+    with pytest.raises(ValueError, match="changed"):
+        review.report(prepared, ratings)

@@ -1,0 +1,188 @@
+"""Write-once run artifacts. Only manual/ and review/ are shared with their participants."""
+
+import asyncio
+import hashlib
+import json
+import math
+import re
+import secrets
+import subprocess
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import text
+
+from citizen_support.core.config import settings
+from citizen_support.database.db import engine
+from citizen_support.integrations import cloud
+from evaluation.baselines import manual
+from evaluation.baselines.chat import GUIDE
+from evaluation.dataset import ROOT, Split, dataset, digest
+from evaluation.experiments.automatic import System, Tariffs, run_case
+from evaluation.schema import Case, Record
+
+
+def directory(name: str) -> Path:
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}", name):
+        raise ValueError("Invalid run name")
+    return ROOT / "runs" / name
+
+
+def save(path: Path, data: object) -> None:
+    with path.open("x") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
+        f.write("\n")
+
+
+def write(path: Path, data: Iterable[object]) -> None:
+    with path.open("x") as f:
+        for record in data:
+            f.write(
+                (
+                    record.model_dump_json()
+                    if isinstance(record, Record)
+                    else json.dumps(record, ensure_ascii=False, allow_nan=False)
+                )
+                + "\n"
+            )
+
+
+def fingerprint() -> str:
+    base = ROOT.parents[1]
+    result = hashlib.sha256()
+    for folder in ("backend/src/citizen_support", "evaluation"):
+        for p in sorted((base / folder).rglob("*.py")):
+            result.update(str(p.relative_to(base)).encode())
+            result.update(p.read_bytes())
+    return result.hexdigest()
+
+
+def manifest(path: Path) -> dict[str, Any]:
+    spec = json.loads((path / "run.json").read_text())
+    if spec["dataset"] != digest(ROOT / f"{spec['split']}.jsonl"):
+        raise ValueError("Dataset changed since preparation")
+    return spec
+
+
+async def snapshot() -> tuple[str, list[dict[str, Any]]]:
+    async with engine.connect() as conn:
+        async with conn.begin():
+            await conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            revision = await conn.scalar(
+                text("SELECT revision FROM kb_status WHERE state='ready' AND space=:space"),
+                {"space": cloud.embedding_space()},
+            )
+            if not revision:
+                raise ValueError("Knowledge base is not ready")
+            chunks = (
+                await conn.execute(
+                    text("""
+                    SELECT d.code, d.version, d.metadata->>'title' AS title,
+                           d.metadata->>'url' AS url, c.section, c.excerpt, c.curated,
+                           EXISTS (SELECT 1 FROM kb_embedding e
+                                   WHERE e.content_hash=c.content_hash AND e.space=:space) AS indexed
+                      FROM kb_document d JOIN kb_chunk c USING(version)
+                     WHERE d.active ORDER BY d.code,c.source_id
+            """),
+                    {"space": cloud.embedding_space()},
+                )
+            ).mappings()
+            result = [dict(row) for row in chunks]
+    if not result or not all(row.pop("indexed") for row in result):
+        raise ValueError("Embedding space differs from the active knowledge base")
+    return revision, result
+
+
+async def prepare(path: Path, split: Split, prices: Tariffs | None) -> None:
+    if prices and any(p < 0 or not math.isfinite(p) for p in prices):
+        raise ValueError("Provide three non-negative rates per million tokens")
+    cases = dataset(split)
+    revision, corpus = await snapshot()
+    await asyncio.to_thread(_package, path, split, cases, revision, corpus, prices)
+
+
+def _package(
+    path: Path,
+    split: Split,
+    cases: list[Case],
+    revision: str,
+    corpus: list[dict[str, Any]],
+    prices: Tariffs | None,
+) -> None:
+    path.mkdir(parents=True, exist_ok=False)
+    packets = path / "manual"
+    packets.mkdir()
+    write(packets / "corpus.jsonl", corpus)
+    save(packets / "schema.json", manual.Submission.model_json_schema())
+    (packets / "guide.txt").write_text(
+        GUIDE
+        + "\nРаботайте самостоятельно, используя только выданные материалы. Запишите длительность каждого шага и активную работу в секундах. Сохраняйте ответ одной строкой JSON на обращение по схеме в schema.json. Не включайте время ожидания уточнения."
+    )
+    shuffled = list(cases)
+    secrets.SystemRandom().shuffle(shuffled)
+    write(packets / "questions.jsonl", ({"id": c.id, "user": c.prompt} for c in shuffled))
+    git = subprocess.run(["git", "rev-parse", "HEAD"], check=False, text=True, capture_output=True)
+    save(
+        path / "run.json",
+        {
+            "created": datetime.now(UTC).isoformat(),
+            "split": split,
+            "dataset": digest(ROOT / f"{split}.jsonl"),
+            "source": fingerprint(),
+            "git": git.stdout.strip(),
+            "knowledge": revision,
+            "corpus": digest(packets / "corpus.jsonl"),
+            "llm": settings.llm_model,
+            "embedding": cloud.embedding_space(),
+            "step_limit": settings.job_timeout,
+            "cloud_timeout": settings.cloud_timeout,
+            "prices": prices,
+            "max_attempts": 3,
+            "demo": settings.demo,
+        },
+    )
+
+
+async def automatic(path: Path, mode: System) -> None:
+    spec = manifest(path)
+    if settings.demo or spec["demo"]:
+        raise ValueError("Automatic experiments require real keys and an indexed Cloud.ru corpus")
+    if (
+        spec["source"] != fingerprint()
+        or spec["llm"] != settings.llm_model
+        or spec["embedding"] != cloud.embedding_space()
+        or spec["cloud_timeout"] != settings.cloud_timeout
+    ):
+        raise ValueError("Code or model configuration changed")
+    revision, _ = await snapshot()
+    if revision != spec["knowledge"]:
+        raise ValueError("Active knowledge revision changed")
+    target = path / f"{mode}.jsonl"
+    if target.exists():
+        raise FileExistsError(target)
+    pending = path / f"{mode}.partial"
+    with pending.open("x") as output:
+        for case in dataset(spec["split"]):
+            result = await run_case(case, mode, spec["step_limit"], spec["prices"])
+            output.write(result.model_dump_json() + "\n")
+            output.flush()
+    revision, _ = await snapshot()
+    if revision != spec["knowledge"]:
+        raise ValueError("Knowledge base changed during a run. Discard this run.")
+    pending.rename(target)
+
+
+def import_human(path: Path, input_file: Path, *, preview: bool) -> list[dict[str, str]]:
+    spec = manifest(path)
+    if digest(path / "manual" / "corpus.jsonl") != spec["corpus"]:
+        raise ValueError("Manual reference corpus changed")
+    cases: list[Case] = dataset(spec["split"])
+    rows, pending = manual.collect(cases, input_file)
+    if preview:
+        return pending
+    if pending:
+        raise ValueError("Not all submitted clarifications are complete. Run manual-next.")
+    write(path / "manual.jsonl", rows)
+    return []
