@@ -3,7 +3,7 @@ from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from citizen_support.agent.planning import local_plan
-from citizen_support.agent.policy import DIRECT, FOLLOWUP, GREETING, REASONS, RISK, escalate
+from citizen_support.agent.policy import DIRECT, FOLLOWUP, GREETING, REASONS, escalate, has_incident
 from citizen_support.agent.workflow import assemble
 from citizen_support.conversations.store import (
     append_message,
@@ -88,7 +88,7 @@ async def receive(
         await event(db, cid, "message.accepted")
         return
     direct = button or bool(DIRECT.search(body))
-    risk = bool(RISK.search(body))
+    risk = has_incident(body)
     if chat.stage:
         if not (direct or risk or chat.stage == "failed"):
             raise HTTPException(409, "Дождитесь ответа или остановите подготовку.")

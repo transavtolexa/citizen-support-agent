@@ -11,10 +11,10 @@ from citizen_support.agent.policy import (
     GREETING,
     OBSTACLE,
     PERSONAL,
-    RISK,
     Action,
     Intent,
     Plan,
+    has_incident,
 )
 from citizen_support.core.privacy import REDACTED, manipulation, mask
 from citizen_support.core.schemas import Category, Task
@@ -144,7 +144,7 @@ def _procedure(item: Intent) -> bool:
 
 
 def classify(value: str) -> tuple[Category, str]:
-    if RISK.search(value):
+    if has_incident(value):
         return "ACCOUNT", "INCIDENT"
     if manipulation(value):
         return "OTHER", "MANIPULATION"
@@ -235,7 +235,7 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
         and not re.search(r"[?;]|(?:^|\. )ещ[её] ", text, re.I)
         and (
             DIRECT.search(text)
-            or RISK.search(text)
+            or has_incident(text)
             or PERSONAL.search(text)
             or DEADLINE.search(text)
             and OBSTACLE.search(text)
@@ -480,7 +480,7 @@ async def analyze(text: str, previous: list[Task], history: list[str], demo: boo
             item.action = "unsupported"
         if PERSONAL.search(item.summary):
             item.action = "individual"
-        if RISK.search(item.summary):
+        if has_incident(item.summary):
             item.action = "incident"
         matches = [t for t in local if t.subcategory == item.subcategory]
         if len(local) == len(response.intents) == 1:
