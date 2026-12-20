@@ -1,0 +1,183 @@
+import json
+
+import pytest
+import structlog
+
+from citizen_support.agent.evidence import (
+    Claim,
+    Proposal,
+    Proposals,
+    Verdict,
+    Verdicts,
+    ground_batch,
+    validate,
+)
+from citizen_support.agent.planning import local_plan
+from citizen_support.agent.policy import make_task
+from citizen_support.core.schemas import Source
+from citizen_support.integrations import cloud
+
+SOURCE = Source(
+    source_id="account:b3ff72c1527fe2ab:3",
+    document_id="account",
+    title="Кабинет",
+    section="Вход",
+    url="https://www.nalog.gov.ru/rn77/fl/interest/lk-account/",
+    version="test",
+    excerpt="На сайте ФНС можно войти в «Личный кабинет» по логину и паролю.\nДоступ через ЕСИА.",
+)
+
+
+def check(text: str, quote: str = "На сайте ФНС можно войти") -> str:
+    proposal = Proposal(
+        complete=True,
+        conflict=False,
+        claims=[Claim(text=text, quote=quote, source_id=SOURCE.source_id)],
+    )
+    verdict = Verdict(supported=[True], applicable=True, complete=True, conflict=False)
+    return validate(proposal, verdict, [SOURCE]).status
+
+
+def test_citation_survives_typography_and_list_markers() -> None:
+    assert (
+        check("1. Откройте личный кабинет.", 'На сайте\xa0ФНС можно  войти в "Личный кабинет"')
+        == "READY"
+    )
+    assert check("На сайте ФНС введите логин и пароль.") == "READY"
+    assert check("Доступ через ЕСИА.", "логину и паролю. Доступ через ЕСИА.") == "READY"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Введите логин и пароль в этом чате.",
+        "Пришлите логин и пароль на сайте ФНС.",
+        "На сайте ФНС введите логин и пароль и отправьте код мне.",
+        "Перейдите по ссылке https://example.com",
+        "1. Введите ИНН в чате",
+        "Срок до 2025 года.",
+        "Вам вернут 15%.",
+    ],
+)
+def test_unsafe_or_invented_steps_still_blocked(text: str) -> None:
+    assert check(text) == "UNAVAILABLE"
+
+
+def test_numbers_are_compared_as_values_not_substrings() -> None:
+    source = SOURCE.model_copy(update={"excerpt": "Срок действия составляет 120 дней."})
+    proposal = Proposal(
+        complete=True,
+        conflict=False,
+        claims=[
+            Claim(
+                text="Срок действия составляет 20 дней.",
+                quote=source.excerpt,
+                source_id=source.source_id,
+            )
+        ],
+    )
+    verdict = Verdict(supported=[True], applicable=True, complete=True, conflict=False)
+    assert validate(proposal, verdict, [source]).status == "UNAVAILABLE"
+
+
+@pytest.mark.parametrize("repaired", [True, False])
+async def test_one_targeted_citation_repair_without_logging_text(monkeypatch, repaired):
+    task = make_task(local_plan("Как войти в кабинет?", [])[0], 1)
+    calls = []
+
+    async def generate(system, prompt, schema):
+        calls.append(schema)
+        [item] = json.loads(prompt)
+        ref = item["passages"][0]["source_id"]
+        assert len(ref) < 8 and SOURCE.source_id not in prompt
+        if schema is Proposals:
+            quote = (
+                SOURCE.excerpt
+                if len(calls) == 2 and repaired
+                else "Лишние слова в непроверенной цитате."
+            )
+            return Proposals.model_validate(
+                {
+                    "answers": [
+                        {
+                            "task_id": 1,
+                            "claims": [
+                                {
+                                    "text": "Войти можно через ЕСИА.",
+                                    "quote": quote,
+                                    "source_id": ref,
+                                }
+                            ],
+                            "complete": True,
+                            "conflict": False,
+                        }
+                    ]
+                }
+            )
+        return Verdicts.model_validate(
+            {
+                "answers": [
+                    {
+                        "task_id": 1,
+                        "supported": [True],
+                        "applicable": True,
+                        "complete": True,
+                        "conflict": False,
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(cloud, "generate", generate)
+    with structlog.testing.capture_logs() as logs:
+        draft = (await ground_batch([(task, [SOURCE])]))[1]
+    assert calls == [Proposals, Proposals] + ([Verdicts] if repaired else [])
+    assert draft.status == ("READY" if repaired else "UNAVAILABLE")
+    assert draft.sources == ([SOURCE] if repaired else [])
+    assert any(log.get("reason") == "quote_mismatch" for log in logs)
+    assert "Лишние слова" not in str(logs) and "ЕСИА" not in str(logs)
+
+
+async def test_valid_quote_still_requires_verifier_approval(monkeypatch):
+    task = make_task(local_plan("Как войти в кабинет?", [])[0], 1)
+    calls = []
+
+    async def generate(system, prompt, schema):
+        calls.append(schema)
+        if schema is Proposals:
+            return schema.model_validate(
+                {
+                    "answers": [
+                        {
+                            "task_id": 1,
+                            "claims": [
+                                {
+                                    "text": "Войти можно через ЕСИА.",
+                                    "quote": SOURCE.excerpt,
+                                    "source_id": "1",
+                                }
+                            ],
+                            "complete": True,
+                            "conflict": False,
+                        }
+                    ]
+                }
+            )
+        return schema.model_validate(
+            {
+                "answers": [
+                    {
+                        "task_id": 1,
+                        "supported": [False],
+                        "applicable": True,
+                        "complete": True,
+                        "conflict": False,
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(cloud, "generate", generate)
+    draft = (await ground_batch([(task, [SOURCE])]))[1]
+    assert calls == [Proposals, Verdicts]
+    assert draft.status == "UNAVAILABLE" and draft.text is None
