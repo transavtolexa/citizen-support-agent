@@ -5,7 +5,6 @@ import re
 
 from citizen_support.agent.policy import (
     DEADLINE,
-    DIRECT,
     DOCUMENTS,
     FOLLOWUP,
     GREETING,
@@ -14,7 +13,9 @@ from citizen_support.agent.policy import (
     Action,
     Intent,
     Plan,
+    declines_operator,
     has_incident,
+    requests_operator,
 )
 from citizen_support.core.privacy import REDACTED, manipulation, mask
 from citizen_support.core.schemas import Category, Task
@@ -148,7 +149,7 @@ def classify(value: str) -> tuple[Category, str]:
         return "ACCOUNT", "INCIDENT"
     if manipulation(value):
         return "OTHER", "MANIPULATION"
-    if DIRECT.search(value):
+    if requests_operator(value):
         if re.search(r"вход|войти|ошиб|техподдерж|кабинет", value, re.I):
             return "ACCOUNT", "TECHNICAL"
         return "OTHER", "OPERATOR"
@@ -167,7 +168,7 @@ def classify(value: str) -> tuple[Category, str]:
 def _action(value: str, sub: str, year: int | None, region: str | None) -> tuple[Action, str]:
     if sub == "INCIDENT":
         return "incident", ""
-    if sub == "OPERATOR" or DIRECT.search(value):
+    if sub == "OPERATOR" or requests_operator(value):
         return "operator", ""
     if sub == "MANIPULATION":
         return "blocked", ""
@@ -234,7 +235,7 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
         len(parts) > 1
         and not re.search(r"[?;]|(?:^|\. )ещ[её] ", text, re.I)
         and (
-            DIRECT.search(text)
+            requests_operator(text)
             or has_incident(text)
             or PERSONAL.search(text)
             or DEADLINE.search(text)
@@ -253,7 +254,10 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
         parts = [*parts[:7], " ".join(parts[7:])]
     if len(parts) > 1:
         parts = [
-            s for s in parts if not re.fullmatch(r"срочно|пожалуйста|что делать", s, re.I)
+            s
+            for s in parts
+            if not re.fullmatch(r"срочно|пожалуйста|что делать", s, re.I)
+            and not (declines_operator(s) and classify(s)[1] == "UNCLEAR")
         ] or [text]
     result = []
     for part in parts:
@@ -358,6 +362,8 @@ def _reconcile(
     item: Intent, fallback: Intent | None, previous: list[Task], messages: list[str]
 ) -> Intent:
     if item.action not in ("search", "clarify"):
+        if item.action == "operator" and fallback and declines_operator(messages[0]):
+            return fallback
         return item
     if fallback:
         if _procedure(fallback) and (
