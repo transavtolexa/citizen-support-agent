@@ -6,7 +6,7 @@ from opentelemetry import trace
 
 from citizen_support.agent.evidence import ground_batch, safe_material
 from citizen_support.agent.guides import guide_for
-from citizen_support.agent.planning import analyze
+from citizen_support.agent.planning import analyze, local_plan
 from citizen_support.agent.policy import DOCUMENTS, NO_COVERAGE, Intent, escalate, make_task
 from citizen_support.core.config import settings
 from citizen_support.core.privacy import mask
@@ -118,7 +118,20 @@ async def respond(
     tasks = assemble(intents, previous, message_id)
     unchanged = {id(t) for t in previous}
     current = [t for t in tasks if id(t) not in unchanged]
-    guide = guide_for(mask(text), current[0]) if len(current) == 1 else None
+    guides: dict[int, str | None] = {}
+    if len(current) == 1:
+        guides[current[0].task_id] = guide_for(mask(text), current[0])
+    elif current and not previous and not history:
+        # Match only original clauses, never a shortened model summary. Require the
+        # local split and every routed topic to agree before using any shortcut.
+        parts = local_plan(mask(text), [])
+        if [(p.category, p.subcategory) for p in parts] == [
+            (t.category, t.subcategory) for t in current
+        ]:
+            guides = {
+                task.task_id: guide_for(part.summary, task)
+                for part, task in zip(parts, current, strict=True)
+            }
     pending = [
         t
         for t in current
@@ -137,9 +150,10 @@ async def respond(
         await progress("searching", [])
     # TaskGroup also cancels siblings when one retrieval fails or the job is superseded.
     async with asyncio.TaskGroup() as group:
-        requests = [group.create_task(retrieve(t, demo, guide)) for t in pending]
+        requests = [group.create_task(retrieve(t, demo, guides.get(t.task_id))) for t in pending]
     generation = []
     for task, request in zip(pending, requests, strict=True):
+        guide = guides.get(task.task_id)
         sources = [s for s in request.result() if safe_material(s)]
         if task.subcategory in ("EDUCATION", "TREATMENT", "SPORT"):
             # A different social deduction can have the same wording but a different rule.

@@ -189,3 +189,33 @@ def test_handoff_diagnostics_are_visible_only_in_the_card() -> None:
     assert workflow.compose([task])[0] == UNVERIFIED
     for reason in (NO_COVERAGE, REASONS["individual"]):
         assert escalate(task, reason).reply == reason
+
+
+@pytest.mark.parametrize(
+    ("first", "guide"),
+    [
+        ("Как войти в кабинет", "account"),
+        ("Как войти в кабинет ребёнка", None),
+    ],
+)
+async def test_independent_guide_requires_the_entire_original_clause(monkeypatch, first, guide):
+    from citizen_support.agent.planning import local_plan
+
+    routes = {}
+
+    async def route(text, *args):
+        items = local_plan(text, [])
+        # A summary could lose an important condition.
+        items[0].summary = "Как войти в кабинет"
+        return items
+
+    async def lookup(task, demo, guide=None):
+        routes[task.subcategory] = guide
+        return [workflow.SUPPORT.model_copy(update={"document_id": "account"})] if guide else []
+
+    monkeypatch.setattr(workflow, "analyze", route)
+    monkeypatch.setattr(workflow, "retrieve", lookup)
+    monkeypatch.setattr(workflow.settings, "llm_api_key", SecretStr("dummy"))
+    tasks = await workflow.respond(first + " и куда подать жалобу на инспекцию?", [], [])
+    assert routes == {"LOGIN": guide, "COMPLAINT": None}
+    assert [t.decision for t in tasks] == ["ANSWER" if guide else "ESCALATE", "ESCALATE"]
