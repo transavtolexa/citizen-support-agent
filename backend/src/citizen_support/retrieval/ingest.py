@@ -1,4 +1,4 @@
-"""Reproducible, allow-listed FNS HTML collection, usable without PostgreSQL."""
+"""Versioned FNS pages and selected normative appendices, usable without PostgreSQL."""
 
 import argparse
 import asyncio
@@ -7,14 +7,19 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, date, datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urljoin, urlsplit
+from zipfile import BadZipFile, ZipFile
 
 import httpx
 import structlog
 from bs4 import BeautifulSoup
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from defusedxml.ElementTree import fromstring  # type: ignore[import-untyped]
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from citizen_support.core.schemas import Category
 
@@ -24,10 +29,24 @@ CHUNK_SIZE = 1100
 HOSTS = {"www.nalog.gov.ru", "service.nalog.ru", "order.nalog.ru"}
 log = structlog.get_logger(__name__)
 Progress = Callable[[int, int], Awaitable[None]]
+MIME = {
+    "html": "text/html",
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
 
 
 def digest(value: bytes | str) -> str:
     return hashlib.sha256(value if isinstance(value, bytes) else value.encode()).hexdigest()
+
+
+class Appendix(BaseModel):
+    """Only manually reviewed binaries can reach a parser."""
+
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(pattern=r"^https://www\.nalog\.gov\.ru/html/[\w./-]+\.(?:pdf|docx)$")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    selection: Literal["certificate_form", "certificate_rules", "declaration_rules"]
 
 
 class Document(BaseModel):
@@ -45,6 +64,26 @@ class Document(BaseModel):
     region: str | None = None
     audience: str = "individual"
     answer: str = Field(min_length=30, max_length=CHUNK_SIZE)
+    appendix: Appendix | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def download_url(self) -> str:
+        return self.appendix.url if self.appendix else self.url
+
+    @property
+    def extension(self) -> str:
+        return self.appendix.url.rsplit(".", 1)[1] if self.appendix else "html"
+
+    @model_validator(mode="after")
+    def valid_scope(self) -> "Document":
+        if self.to_year and self.from_year and self.to_year < self.from_year:
+            raise ValueError("Неверный налоговый период")
+        if self.appendix and (
+            self.kind != "regulation"
+            or (self.appendix.selection == "certificate_form") != (self.extension == "pdf")
+        ):
+            raise ValueError("Неверный формат приложения")
+        return self
 
     @field_validator("url")
     @classmethod
@@ -103,17 +142,140 @@ def split_text(value: str) -> Iterator[str]:
         yield value
 
 
+def _appendix(spec: Appendix, content: bytes, match: str) -> list[Chunk]:
+    if digest(content) != spec.sha256:
+        raise ValueError("Приложение изменилось, требуется сверка")
+    chunks = []
+    try:
+        if spec.selection == "certificate_form":
+            reader = PdfReader(BytesIO(content), strict=True)
+            for number, page in enumerate(reader.pages, start=1):
+                lines = page.extract_text().splitlines()
+                # Omit the barcode, blank boxes and the signature block of the empty form.
+                body = " ".join(
+                    line
+                    for line in lines
+                    if re.search("[а-яА-Я]", line)
+                    and not re.match(r"^(КПП|ИНН$|Приложение|к приказу|от «)", line)
+                ).split("Достоверность и полноту")[0]
+                body = " ".join(body.split())
+                for part in split_text(body):
+                    chunks.append(Chunk(section=f"Приложение № 1, стр. {number}", text=part))
+        else:
+            with ZipFile(BytesIO(content)) as archive:
+                info = archive.getinfo("word/document.xml")
+                if info.file_size > MAX_BYTES:
+                    raise ValueError("Слишком большой XML")
+                tree = fromstring(archive.read(info), forbid_dtd=True)
+            paragraphs = [
+                " ".join("".join(t.text or "" for t in p.iterfind(".//{*}t")).split())
+                for p in tree.iterfind(".//{*}p")
+            ]
+            # Numbered clauses are stable within the pinned edition. Retain continuations.
+            groups: dict[str, list[str]] = {}
+            for paragraph in paragraphs:
+                if re.match(r"^\d+\. ", paragraph):
+                    number_text = paragraph.partition(".")[0]
+                    if number_text == "6":
+                        break
+                    groups[number_text] = [paragraph]
+                elif paragraph and groups:
+                    groups[next(reversed(groups))].append(paragraph)
+            if spec.selection == "declaration_rules":
+                groups["номер корректировки"] = [
+                    p for p in paragraphs if p.startswith("При заполнении первичной Декларации")
+                ]
+            for title, lines in groups.items():
+                paragraph = " ".join(lines)
+                if CHUNK_SIZE < len(paragraph) < CHUNK_SIZE + 100:
+                    pivot = paragraph.find(", ", len(paragraph) // 2, CHUNK_SIZE) + 1
+                    if pivot:
+                        chunks.append(
+                            Chunk(section=f"Приложение № 2, {title}", text=paragraph[:pivot])
+                        )
+                        paragraph = paragraph[pivot:].strip()
+                for part in split_text(paragraph):
+                    chunks.append(Chunk(section=f"Приложение № 2, {title}", text=part))
+    except (PdfReadError, BadZipFile, KeyError) as exc:
+        raise ValueError("Не удалось прочитать приложение") from exc
+    if not chunks or match.casefold() not in " ".join(c.text for c in chunks).casefold():
+        raise ValueError("Приложение не соответствует реестру")
+    return chunks
+
+
+def _applicable(doc: Document, chunk: Chunk) -> bool:
+    """Keep procedure text and suppress menus, obsolete form lists and business deadlines."""
+    section, value = chunk.section, chunk.text
+    if doc.id == "forms":
+        # The table mixes 6-NDFL, historical 3-NDFL and unrelated instructions.
+        return "В данном разделе" in value
+    if doc.id == "ens":
+        return section.startswith(
+            (
+                "Что такое ЕНС",
+                "У кого есть ЕНС",
+                "Как узнать о состоянии",
+                "Что делать, если не согласны",
+                "Налоги, уплачиваемые единым",
+                "Сервисы для уплаты",
+                "Как вернуть положительный",
+                "Зарезервированная сумма",
+                "Резерв, самостоятельно сформированный",
+                "Взыскание задолженности",
+            )
+        )
+    if doc.id == "notification_2026" and (
+        len(value) < 80 or value == section or value.startswith("Уведомление:")
+    ):
+        return False
+    if doc.id == "registration" and section.startswith(
+        ("Учет адвокатов", "Учет физических лиц, оказывающих")
+    ):
+        return False
+    if doc.kind == "service" and re.search(
+        r"обработк[ауи] персональных данных|Гарантирую, что представленная|"
+        r"^Настоящее согласие|^Дополнительная информация|^Код регистрирующего|"
+        r"^Физическое лицо / индивидуальный",
+        value,
+        re.I,
+    ):
+        return False
+    return not re.search(
+        r"^Личный кабинет для физических лиц\n|^Уплата налогов и пошлин физических лиц\n|"
+        r"^Статистическая информация о работе|^Образец жалобы \(|"
+        r"^Коды классификации доходов бюджета$|^Получить социальный вычет можно несколькими способами:$",
+        value,
+    )
+
+
 def extract(doc: Document, content: bytes) -> list[Chunk]:
+    if doc.appendix:
+        return _appendix(doc.appendix, content, doc.match)
     soup = BeautifulSoup(content.decode("utf-8-sig"), "html.parser")
     if not soup.title or doc.match.casefold() not in soup.title.get_text().casefold():
         raise ValueError("Страница не соответствует реестру")
     body = soup.select_one("#pnlSvcFl") or soup.select_one(
         "#kt_content, #content, main, article, .page"
     )
-    if body is None or "архивная публикация" in body.get_text().lower():
+    if body is None:
         raise ValueError("Не найден текст документа")
+    # Recent FNS posts contain a hidden archive banner even on the publication date.
+    # Only use a dated posting reviewed within 90 days. Never bypass a visible warning.
+    published = body.select_one(".single-news__time")
+    if published:
+        stamp = re.search(r"\d{2}\.\d{2}\.\d{4}", published.get_text())
+        if (
+            not stamp
+            or not 0 <= (doc.reviewed - datetime.strptime(stamp[0], "%d.%m.%Y").date()).days <= 90
+        ):
+            raise ValueError("Публикация вне периода проверки")
+        for warning in body.select(".attention_red[style]"):
+            if re.fullmatch(r"display:\s*none;?", str(warning["style"]).strip()):
+                warning.decompose()
+    if "архивная публикация" in body.get_text().lower():
+        raise ValueError("Архивная публикация")
     for node in body.select(
-        "nav, aside, script, style, footer, select, button, .content_list, .info-block, [hidden]"
+        "nav, aside, script, style, footer, select, button, .content_list, .info-block, [hidden], .share"
     ):
         node.decompose()
 
@@ -128,13 +290,39 @@ def extract(doc: Document, content: bytes) -> list[Chunk]:
             lines.clear()
 
     for tag in body.select("h1,h2,h3,h4,h5,p,li,tr,dt,dd,div"):
-        if tag.name in ("li", "div", "dd") and tag.find(
+        if tag.name in ("li", "div", "dd", "p") and tag.find(
             ["p", "li", "tr", "div", "h2", "h3", "h4", "h5"]
         ):
             continue
         if tag.name != "tr" and tag.find_parent("tr"):
             continue
         value = " ".join(tag.get_text(" ", strip=True).replace("\xad", "").split())
+        if doc.id in ("education", "treatment") and re.search(
+            r"до 01\.01\.2024|^50 000 рублей в год|^договор с образовательным учреждением|^справка, подтверждающая очную форму|"
+            r"^документы, подтверждающие факт опекунства|^плат[её]жные документы.*(?:обучение|страховых взносов)|"
+            r"^договор добровольного медицинского страхования",
+            value,
+            re.I,
+        ):
+            continue
+        if doc.id == "transport" and "имеющие место нахождения в федеральной территории" in value:
+            # The list following this paragraph applies to Sirius alone.
+            flush()
+            skip = True
+            continue
+        if doc.id == "treatment" and value.startswith(
+            ("рецептурный бланк", "При оплате лечения", "Начиная с расходов")
+        ):
+            flush()
+        if doc.id == "account_notice" and value.startswith(
+            (
+                "Налоговые уведомления одновременно",
+                "При сумме начислений",
+                "Если налоговое уведомление",
+            )
+        ):
+            # Delivery exceptions and regional MFC coverage belong to the annual campaign.
+            continue
         if tag.name.startswith("h"):
             flush()
             section = value[:240] or doc.title
@@ -154,7 +342,8 @@ def extract(doc: Document, content: bytes) -> list[Chunk]:
             and not re.search(
                 r"для юридических лиц|для индивидуальных предпринимателей|ИП и организаци|"
                 r"наверх|содержание страницы|скачать (файл|документ)|дата обновления|"
-                r"\bгород[ае]? Москв[аеы]|\bг\. Москв[аеы]",
+                r"\bгород[ае]? Москв[аеы]|\bг\. Москв[аеы]|УФНС России по Амурской области|"
+                r"Жители Амурской области|^Для отдельных категорий граждан действуют свои правила",
                 value,
                 re.I,
             )
@@ -166,10 +355,10 @@ def extract(doc: Document, content: bytes) -> list[Chunk]:
     flush()
     if not chunks:
         raise ValueError("Нет содержательных фрагментов")
-    return list({(c.section, c.text): c for c in chunks}.values())
+    return list({c.text: c for c in chunks if _applicable(doc, c)}.values())
 
 
-async def download(client: httpx.AsyncClient, url: str) -> bytes:
+async def download(client: httpx.AsyncClient, url: str, extension: str = "html") -> bytes:
     for _ in range(4):
         Document.official(url)
         async with client.stream("GET", url, follow_redirects=False) as response:
@@ -177,8 +366,11 @@ async def download(client: httpx.AsyncClient, url: str) -> bytes:
                 url = urljoin(url, response.headers.get("location", ""))
                 continue
             response.raise_for_status()
-            if "text/html" not in response.headers.get("content-type", ""):
-                raise ValueError("Ожидался HTML")
+            if (
+                response.headers.get("content-type", "").partition(";")[0].strip()
+                != MIME[extension]
+            ):
+                raise ValueError("Неожиданный тип документа")
             data = bytearray()
             async for chunk in response.aiter_bytes():
                 if len(data) + len(chunk) > MAX_BYTES:
@@ -197,8 +389,8 @@ def replace_file(path: Path, data: bytes) -> None:
 def cached(doc: Document, raw: Path) -> tuple[Snapshot, list[Chunk]] | None:
     try:
         snapshot = Snapshot.model_validate_json((raw / "latest.json").read_bytes())
-        content = (raw / f"{snapshot.original_hash}.html").read_bytes()
-        if snapshot.url == doc.url and digest(content) == snapshot.original_hash:
+        content = (raw / f"{snapshot.original_hash}.{doc.extension}").read_bytes()
+        if snapshot.url == doc.download_url and digest(content) == snapshot.original_hash:
             return snapshot, extract(doc, content)
     except (ValueError, FileNotFoundError):
         pass
@@ -219,12 +411,12 @@ async def prepare(
     if not offline and (refresh or previous is None):
         try:
             async with asyncio.timeout(10):
-                data = await download(client, doc.url)
+                data = await download(client, doc.download_url, doc.extension)
             chunks = await asyncio.to_thread(extract, doc, data)
             snapshot = Snapshot(
-                url=doc.url, original_hash=digest(data), downloaded=datetime.now(UTC)
+                url=doc.download_url, original_hash=digest(data), downloaded=datetime.now(UTC)
             )
-            replace_file(raw / f"{snapshot.original_hash}.html", data)
+            replace_file(raw / f"{snapshot.original_hash}.{doc.extension}", data)
             replace_file(raw / "latest.json", snapshot.model_dump_json().encode())
             previous = snapshot, chunks
         except (ValueError, httpx.HTTPError, TimeoutError) as exc:
@@ -270,15 +462,15 @@ async def collect(
     async def one(doc: Document) -> Prepared:
         nonlocal completed
         async with guard:
-            if doc.url in by_url:
+            if doc.download_url in by_url:
                 # A page may support more than one reviewed answer. Index its body only once.
-                primary = await by_url[doc.url]
+                primary = await by_url[doc.download_url]
                 prepared = save(doc, root, primary.snapshot, [])
             else:
                 job = asyncio.create_task(
                     prepare(doc, client, root, refresh=refresh, offline=offline)
                 )
-                by_url[doc.url] = job
+                by_url[doc.download_url] = job
                 prepared = await job
             completed += 1
             if progress:

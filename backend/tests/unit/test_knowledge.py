@@ -1,4 +1,7 @@
 from datetime import datetime
+from io import BytesIO
+from types import SimpleNamespace
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -7,6 +10,7 @@ from citizen_support.retrieval.ingest import (
     CHUNK_SIZE,
     ROOT,
     Document,
+    digest,
     download,
     extract,
     prepare,
@@ -84,3 +88,103 @@ async def test_refresh_idempotence_and_failure_recovery(tmp_path):
     assert a.snapshot.original_hash != c.snapshot.original_hash
     assert d == e and isinstance(e.snapshot.downloaded, datetime)
     assert len(list((tmp_path / "raw" / doc.id).glob("*.html"))) == 3
+
+
+def test_periods_and_appendix_provenance():
+    docs = {d.id: d for d in registry()}
+    procedure = docs["declaration_online"]
+    assert procedure.from_year is procedure.to_year is None
+    instruction = docs["declaration_rules_2025"]
+    assert instruction.from_year == instruction.to_year == 2025
+    assert instruction.url == docs["order_declaration_2025"].url
+    assert instruction.download_url.endswith(".docx")
+    for key in ("education", "treatment"):
+        form = docs[f"{key}_form"]
+        rules = docs[f"{key}_rules"]
+        assert form.url == rules.url == docs[f"order_{key}"].url
+        assert form.download_url != rules.download_url
+        assert form.from_year == rules.from_year == 2024
+        with pytest.raises(ValueError, match="изменилось"):
+            extract(form, b"tampered attachment")
+    with pytest.raises(ValueError):
+        Document.model_validate(instruction.model_dump() | {"from_year": 2026})
+
+
+def test_certificate_pages_are_citable(monkeypatch):
+    doc = next(d for d in registry() if d.id == "education_form")
+    content = b"reviewed fixture"
+    doc.appendix.sha256 = digest(content)
+    pages = [
+        SimpleNamespace(extract_text=lambda: "2710 1018\nФорма по КНД 1151158\nНомер справки"),
+        SimpleNamespace(extract_text=lambda: "Данные обучаемого\nДостоверность и полноту"),
+    ]
+    monkeypatch.setattr(
+        "citizen_support.retrieval.ingest.PdfReader",
+        lambda stream, strict: SimpleNamespace(pages=pages),
+    )
+    a, b = extract(doc, content)
+    assert a.text == "Форма по КНД 1151158 Номер справки"
+    assert b.section.endswith("стр. 2") and b.text == "Данные обучаемого"
+
+
+async def test_docx_allowlist_and_offline_replay(tmp_path):
+    doc = next(d for d in registry() if d.id == "declaration_rules_2025")
+    paragraphs = (
+        "1. Общие правила.",
+        "Продолжение.",
+        "6. За пределами разбираемых пунктов.",
+        "При заполнении первичной Декларации указывается номер корректировки.",
+    )
+    xml = "".join(f"<w:p><w:r><w:t>{part}</w:t></w:r></w:p>" for part in paragraphs)
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", f'<w:document xmlns:w="urn:test">{xml}</w:document>')
+    content = buffer.getvalue()
+    doc.appendix.sha256 = digest(content)
+    responses = iter([content, b"unreviewed new edition"])
+
+    def handle(request):
+        assert str(request.url) == doc.download_url
+        return httpx.Response(
+            200,
+            content=next(responses),
+            headers={
+                "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        a = await prepare(doc, client, tmp_path, refresh=False, offline=False)
+        b = await prepare(doc, client, tmp_path, refresh=True, offline=False)
+        c = await prepare(doc, client, tmp_path, refresh=False, offline=True)
+    assert a == b == c
+    assert a.snapshot.url == doc.download_url
+    assert [t.text for t in a.chunks[1:]] == [" ".join(paragraphs[:2]), paragraphs[-1]]
+    assert (tmp_path / "raw" / doc.id / f"{digest(content)}.docx").read_bytes() == content
+
+
+def test_archived_post_and_hidden_notice_are_distinct():
+    doc = next(d for d in registry() if d.id == "payment_other")
+    page = f"""<title>{doc.match}</title><article>
+        <div class="single-news__time">Дата публикации: 30.11.2026 14:37</div>
+        <div class="attention_red" style="display: none"><p>Архивная публикация</p></div>
+        <p>Порядок уплаты за другого человека.</p></article>"""
+    assert "Архивная" not in extract(doc, page.encode())[0].text
+    with pytest.raises(ValueError, match="Архивная"):
+        extract(doc, page.replace("none", "block").encode())
+    with pytest.raises(ValueError, match="периода"):
+        extract(doc, page.replace("30.11.2026", "01.01.2019").encode())
+
+
+def test_unrelated_business_topics_and_local_exemptions_do_not_leak():
+    docs = {d.id: d for d in registry()}
+    ens, transport = docs["ens"], docs["transport"]
+    page = f"""<title>{ens.match}</title><article>
+        <h2>Что такое ЕНС?</h2><p>Общий порядок учёта начислений и платежей.</p>
+        <h2>Сдача отчетности</h2><p>Срок подачи уведомления работодателем.</p></article>"""
+    assert len(extract(ens, page.encode())) == 1
+    page = f"""<title>{transport.match}</title><article>
+        <h2>Льготы</h2><p>Транспортные средства, имеющие место нахождения в федеральной территории «Сириус»:</p>
+        <ol><li>Специальные условия получения льготы для этой территории.</li></ol>
+        <h2>Уплата</h2><p>Общий порядок уплаты транспортного налога.</p></article>"""
+    assert [c.section for c in extract(transport, page.encode())] == ["Уплата"]
