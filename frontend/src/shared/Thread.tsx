@@ -26,7 +26,7 @@ function Line({
   const mine = message.role === (operator ? 'operator' : 'citizen')
   const agent = message.role === 'agent'
   const name = agent
-    ? 'Налоговый помощник'
+    ? message.author || 'Налоговый помощник'
     : message.role === 'citizen'
       ? 'Гражданин'
       : 'Оператор · ' + (message.author || 'Специалист')

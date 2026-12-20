@@ -117,9 +117,7 @@ async def receive(
     initial = assemble(plan, previous, mid)
     required = [t for t in initial if mid in t.message_ids and t.requires_human]
     if direct and not risk:
-        targets = [
-            t for t in initial if t.subcategory != "OPERATOR" and (mid in t.message_ids or previous)
-        ]
+        targets = [t for t in initial if t.subcategory != "OPERATOR"]
         if targets:
             required = []
             for original in targets:

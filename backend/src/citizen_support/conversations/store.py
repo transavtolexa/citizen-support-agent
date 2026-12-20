@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from citizen_support.agent.planning import local_plan
 from citizen_support.agent.policy import escalate
 from citizen_support.agent.workflow import assemble
+from citizen_support.core.config import settings
 from citizen_support.core.schemas import PRIORITIES, Source, Task
 from citizen_support.database.queries import one, rows, run, scalar
 
@@ -53,6 +54,8 @@ async def append_message(
     sources: list[Source] | None = None,
     choices: list[str] | None = None,
 ) -> int:
+    if role == "agent" and settings.demo:
+        author = "Налоговый помощник · демо"
     mid = int(
         await scalar(
             db,

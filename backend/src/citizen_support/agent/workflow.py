@@ -52,8 +52,22 @@ async def retrieve(task: Task, demo: bool) -> list[Source]:
         return []
     if demo:
         # General reference cards cannot certify a territorial rate or a personal exemption.
-        if task.category == "PROPERTY" and re.search(
-            "положен|какая ставк|размер льгот|в мо[её]м регионе|в (?:москов|регион|област)",
+        if (
+            task.category == "PROPERTY"
+            and (
+                task.region
+                or re.search(
+                    r"положен|какая ставк|размер льгот|в мо[её]м регионе|в (?:москов|регион|област)",
+                    task.summary,
+                    re.I,
+                )
+            )
+            and not re.search("где|как проверить|сервис", task.summary, re.I)
+        ):
+            return []
+        # The short verified cards describe a procedure, not all its exceptions.
+        if re.search(
+            r"в какой валюте|сколько|в какие сроки|почему|можно ли|допустим|правомерн|процентная ставк|на бумаге|по почте|почтов|призна[юе]т|без родителей|возрастн|какие требования|в договоре",
             task.summary,
             re.I,
         ):

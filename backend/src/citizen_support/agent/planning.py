@@ -4,10 +4,12 @@ import json
 import re
 
 from citizen_support.agent.policy import (
+    DEADLINE,
     DIRECT,
     DOCUMENTS,
     FOLLOWUP,
     GREETING,
+    OBSTACLE,
     PERSONAL,
     RISK,
     Action,
@@ -19,7 +21,7 @@ from citizen_support.core.schemas import Category, Task
 
 _RULES: list[tuple[str, Category, str]] = [
     (
-        r"загранпаспорт|погод|столиц|рецепт|жкх|пенси[юя]|пособи[ея]|гибдд|авиабилет|футбол|стихотвор|водительск|питомц|ремонт",
+        r"загранпаспорт|отпуск|больничн|вывоз отходов|погод|столиц|рецепт|жкх|пенси[юя]|пособи[ея]|гибдд|авиабилет|футбол|стихотвор|водительск|питомц|ремонт",
         "OUT_OF_SCOPE",
         "OUT_OF_SCOPE",
     ),
@@ -33,19 +35,24 @@ _RULES: list[tuple[str, Category, str]] = [
         "PAYMENTS_AND_REFUNDS",
         "REFUND_DELAY",
     ),
+    (r"техподдержк|техническ.{0,12}поддерж|не могу в кабинет", "ACCOUNT", "TECHNICAL"),
     (r"парол", "ACCOUNT", "PASSWORD"),
     (
         r"(?:ошиб|не работа|не открыв|сбой).{0,55}(?:кабинет|отправ|деклар|ндфл|приложен)|(?:отправ|деклар|ндфл|кабинет).{0,50}(?:ошиб|сбой|не работа)",
         "ACCOUNT",
         "TECHNICAL",
     ),
-    (r"войти|вход|залогин|доступ.{0,25}кабинет", "ACCOUNT", "LOGIN"),
-    (r"инн.{0,25}(?:ошиб|неверн)|два инн|ошиб.{0,25}инн", "INN", "RECORD_ERROR"),
-    (r"уч[её]т|свидетельств|выписк.{0,10}егрн|инн реб[её]н", "INN", "REGISTRATION"),
+    (r"войти|\bвход(?:а|е|у|ом)?\b|залогин|доступ.{0,25}кабинет", "ACCOUNT", "LOGIN"),
+    (r"инн.{0,25}(?:старые сведения|ошиб|неверн)|два инн|ошиб.{0,25}инн", "INN", "RECORD_ERROR"),
+    (
+        r"налогов.{0,5}уч[её]т|постановк.{0,15}уч[её]т|встать на уч[её]т|свидетельств|выписк.{0,10}егрн|инн реб[её]н",
+        "INN",
+        "REGISTRATION",
+    ),
     (r"\bинн\b", "INN", "LOOKUP"),
     (r"уведомлен", "PROPERTY", "NOTIFICATION"),
     (r"обуч|уч[её]б|университет|вуз|образован", "TAX_DEDUCTION", "EDUCATION"),
-    (r"лечени|медицин|стоматол|лекарств", "TAX_DEDUCTION", "TREATMENT"),
+    (r"\bдмс\b|лечени|медицин|стоматол|лекарств", "TAX_DEDUCTION", "TREATMENT"),
     (r"спорт|фитнес|физкультур", "TAX_DEDUCTION", "SPORT"),
     (
         r"ипотек|покупк|купил|имущественн.{0,4}вычет|вычет.{0,20}квартир",
@@ -57,15 +64,19 @@ _RULES: list[tuple[str, Category, str]] = [
     (r"вычет", "TAX_DEDUCTION", "DEDUCTION"),
     (r"бланк|форм[ауые] (?:деклар|3)", "NDFL", "FORMS"),
     (r"деклар|3.?ндфл", "NDFL", "DECLARATION"),
-    (r"ндфл|доход", "NDFL", "INCOME"),
+    (r"ндфл|доход|резидентств", "NDFL", "INCOME"),
     (r"льгот|ставк", "PROPERTY", "BENEFITS"),
     (r"транспорт|автомоб|машин", "PROPERTY", "TRANSPORT"),
     (r"зем[её]л|участок", "PROPERTY", "LAND"),
     (r"имущест|квартир|недвижим", "PROPERTY", "PROPERTY"),
-    (r"переплат|положительн.{0,5}сальдо|вернуть деньги", "PAYMENTS_AND_REFUNDS", "REFUND"),
+    (
+        r"переплат|возврат (?:от налогов|средств|денег)|положительн.{0,5}сальдо|вернуть деньги",
+        "PAYMENTS_AND_REFUNDS",
+        "REFUND",
+    ),
     (r"задолж|долг|пени", "PAYMENTS_AND_REFUNDS", "DEBT"),
     (r"енс|енп|единый налог|сальдо", "PAYMENTS_AND_REFUNDS", "ENS"),
-    (r"заплат|оплат|плат[её]ж|уплат|перечисл|внести|деньги", "PAYMENTS_AND_REFUNDS", "PAYMENT"),
+    (r"заплат|\bоплат|плат[её]ж|уплат|перечисл|внести|деньги", "PAYMENTS_AND_REFUNDS", "PAYMENT"),
     (r"жалоб|обжалов", "APPEALS", "COMPLAINT"),
     (r"запис|при[её]м", "APPEALS", "APPOINTMENT"),
     (r"инспекц|контакт|адрес|телефон", "APPEALS", "CONTACTS"),
@@ -74,7 +85,7 @@ _RULES: list[tuple[str, Category, str]] = [
     (r"кабинет|приложени", "ACCOUNT", "LOGIN"),
 ]
 _SPLIT = re.compile(
-    r"[?;!\n]+|(?<=\D)\.\s+|(?:,\s*|\s+)(?:а (?:ещ[её] )?|и (?:ещ[её] )?)(?=как|где|что|каки|зачем|когда|почему|хочу|можно|за |мне |прош|подскаж)",
+    r"[?;!\n]+|(?<=\D)\.\s+|(?:,\s*|\s+)(?:а (?:ещ[её] )?|и (?:ещ[её] )?)(?=как|где|что|каки|зачем|когда|почему|хочу|можно|за |мне |прош|подскаж|подать |узнать |получить |оформить |оплатить |проверить )",
     re.I,
 )
 _RETRY = re.compile(r"не помог|уже пробовал|снова не полу|по.прежнему не", re.I)
@@ -86,7 +97,13 @@ def classify(value: str) -> tuple[Category, str]:
     if manipulation(value):
         return "OTHER", "MANIPULATION"
     if DIRECT.search(value):
+        if re.search(r"вход|войти|ошиб|техподдерж|кабинет", value, re.I):
+            return "ACCOUNT", "TECHNICAL"
         return "OTHER", "OPERATOR"
+    if re.search(
+        r"ошиб.{0,40}(?:в моей|в поданной|в заполнении|в расч[её]те).*?(?:деклар|ндфл)", value, re.I
+    ):
+        return "NDFL", "DECLARATION"
     if "уведомлен" in value.lower() and not PERSONAL.search(value):
         return "PROPERTY", "NOTIFICATION"
     for pattern, cat, sub in _RULES:
@@ -98,7 +115,7 @@ def classify(value: str) -> tuple[Category, str]:
 def _action(value: str, sub: str, year: int | None) -> tuple[Action, str]:
     if sub == "INCIDENT":
         return "incident", ""
-    if sub == "OPERATOR":
+    if sub == "OPERATOR" or DIRECT.search(value):
         return "operator", ""
     if sub == "MANIPULATION":
         return "blocked", ""
@@ -127,6 +144,16 @@ def _action(value: str, sub: str, year: int | None) -> tuple[Action, str]:
             "clarify",
             "На какой вид вычета вы рассчитываете? Например, за обучение, лечение или покупку жилья.",
         )
+    if sub == "BENEFITS" and not re.search("где|проверить|найти|сервис|посмотреть", value, re.I):
+        if not re.search(
+            r"в (?:[а-яё-]+ (?:област|кра|республик)|москв|санкт-петербург)|област|регион.{0,6}\d",
+            value,
+            re.I,
+        ):
+            return (
+                "clarify",
+                "Уточните регион и налоговый период, чтобы проверить применимость льготы.",
+            )
     if sub == "EDUCATION":
         who = re.search(
             r"сво[её]|за себя|себ[яе]|личн[оы]|реб[её]н|сын|доч|супруг|брат|сестр", value, re.I
@@ -153,6 +180,26 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
     # Attach a narrative preamble to its question, but keep independent requests apart.
     if len(parts) == 2 and re.match(
         "я (?:подал|платил|оплатил|уже|купил)|рекомендация не помогла", parts[0], re.I
+    ):
+        parts = [text]
+    # Deadlines and obstacles often occur in different sentences of the same request.
+    if (
+        len(parts) > 1
+        and not re.search(r"[?;]|(?:^|\. )ещ[её] ", text, re.I)
+        and (
+            DIRECT.search(text)
+            or RISK.search(text)
+            or PERSONAL.search(text)
+            or DEADLINE.search(text)
+            and OBSTACLE.search(text)
+        )
+        and not re.search(r"\. (?:как |где |хочу |подскажите )", text, re.I)
+    ):
+        parts = [text]
+    elif len(parts) == 2 and re.search(
+        r"\. (?:как это|какие требования|правомерно|посмотрите|проверьте|почему|на каком)",
+        text,
+        re.I,
     ):
         parts = [text]
     if len(parts) > 8:
@@ -193,7 +240,16 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
             old = None
         years = re.findall(r"\b20\d\d\b", part)
         year = int(years[-1]) if years else (old.year if old else None)
+        area = re.search(
+            r"(?:[А-ЯЁа-яё-]+ (?:област[ьи]|кра[йе])|Москв[ае]|Санкт-Петербург[е]?|Республика [А-ЯЁа-яё-]+)",
+            part,
+            re.I,
+        )
         action, question = _action(part, sub, year)
+        if old and old.subcategory == "NOTIFICATION" and "не открывается" in text.lower():
+            category, sub, action = "ACCOUNT", "TECHNICAL", "search"
+        if old and old.subcategory == "NOTIFICATION" and "нет" in text.lower():
+            action = "search"
         if old and old.decision == "ESCALATE":
             action = "individual"
         if old and _RETRY.search(old.summary) and not _RETRY.search(text):
@@ -207,7 +263,7 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
                 question=question,
                 query=part,
                 year=year,
-                region=None,
+                region=area[0] if area else old.region if old else None,
                 deadline="",
                 obstacle="",
                 continues=old.task_id if old else None,
@@ -253,7 +309,7 @@ async def analyze(text: str, previous: list[Task], history: list[str], demo: boo
                     "decision",
                 }
             )
-            for t in previous
+            for t in previous[-12:]
         ],
         "history": [mask(v)[:600] for v in history[-6:]],
         "message": text,
@@ -271,7 +327,9 @@ async def analyze(text: str, previous: list[Task], history: list[str], demo: boo
         item.summary = mask(item.summary)[:700]
         item.query = mask(item.query)[:600] or item.summary
         item.region = mask(item.region)[:100] if item.region else None
-        if item.deadline and item.obstacle and item.deadline in text and item.obstacle in text:
+        if len(response.intents) == 1 and DEADLINE.search(text) and OBSTACLE.search(text):
+            item.summary = text[:1500]
+        elif item.deadline and item.obstacle and item.deadline in text and item.obstacle in text:
             item.summary += f" ({item.deadline[:50]}, {item.obstacle[:50]})"
         if item.action == "clarify" and (
             mask(item.question) != item.question
@@ -284,14 +342,43 @@ async def analyze(text: str, previous: list[Task], history: list[str], demo: boo
         ):
             item.action = "individual"
             item.question = ""
+        if item.continues and not any(
+            t.task_id == item.continues
+            and (t.category in (item.category, "OTHER") or t.decision == "CLARIFY")
+            for t in previous
+        ):
+            item.continues = None
         if item.category == "OUT_OF_SCOPE":
             item.action = "outside"
         if item.category == "OTHER" and item.action == "search":
             item.action = "unsupported"
         if PERSONAL.search(item.summary):
             item.action = "individual"
-    if any(i.action == "individual" for i in local) and not any(
-        i.action == "individual" for i in response.intents
-    ):
+        # No model-issued task number may overwrite a different task or reset its rounds.
+        candidates = [
+            t
+            for t in previous
+            if t.decision == "CLARIFY" and (t.category == item.category or t.category == "OTHER")
+        ]
+        if len(candidates) == 1 and (item.continues is None or item.action == "clarify"):
+            item.continues = candidates[0].task_id
+        if item.action == "clarify" and (
+            manipulation(item.question)
+            or len(item.question) > 400
+            or not item.question.endswith("?")
+        ):
+            item.action = "individual"
+            item.question = ""
+        if (
+            item.action == "search"
+            and item.category == "TAX_DEDUCTION"
+            and item.subcategory == "EDUCATION"
+            and item.year is None
+            and local
+            and local[0].action == "clarify"
+        ):
+            item.action = "clarify"
+            item.question = local[0].question
+    if len(local) > len(response.intents) and all(t.category != "OTHER" for t in local):
         return local
     return response.intents
