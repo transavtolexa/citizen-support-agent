@@ -5,6 +5,7 @@ import hashlib
 import math
 import random
 import re
+import sqlite3
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -22,6 +23,7 @@ from sqlalchemy import text
 
 from citizen_support.core.config import settings
 from citizen_support.database.db import engine
+from citizen_support.integrations import budget
 
 type Operation = Literal["embedding", "llm"]
 DIMENSIONS = 1024
@@ -143,7 +145,8 @@ _breakers: dict[Operation, Breaker] = {"llm": Breaker(), "embedding": Breaker()}
 
 async def _call[T](operation: Operation, model: str, action: Callable[[], Awaitable[T]]) -> T:
     breaker = _breakers[operation]
-    for attempt in range(3):
+    attempts = 1 if settings.cloud_ledger_file else 3
+    for attempt in range(attempts):
         if breaker.retry_at > time.monotonic():
             raise CloudError("Провайдер временно недоступен")
         async with quota():
@@ -161,6 +164,9 @@ async def _call[T](operation: Operation, model: str, action: Callable[[], Awaita
                 breaker.retry_at = 0
                 outcome = "ok"
                 return result
+            except (budget.BudgetError, sqlite3.Error) as exc:
+                outcome = "budget"
+                raise CloudError("Облачный вызов остановлен контролем затрат") from exc
             except APIStatusError as exc:
                 outcome = str(exc.status_code)
                 if exc.status_code not in (408, 429) and exc.status_code < 500:
@@ -182,9 +188,29 @@ async def _call[T](operation: Operation, model: str, action: Callable[[], Awaita
                     elapsed_ms=round(elapsed * 1000),
                 )
         breaker.failure()
-        if attempt < 2:
+        if attempt + 1 < attempts:
             await asyncio.sleep(random.uniform(0.15, 0.35) * (2**attempt))
     raise CloudError("Исчерпаны попытки запроса в Cloud.ru")
+
+
+@asynccontextmanager
+async def _meter(model: str, count: int = 1) -> AsyncIterator[Usage]:
+    path = settings.cloud_ledger_file
+    ticket = await asyncio.to_thread(budget.reserve, path, model, count) if path else None
+    start = time.monotonic()
+    usage = Usage()
+    try:
+        yield usage
+    finally:
+        if path and ticket and usage.metered_calls:
+            await asyncio.to_thread(
+                budget.settle,
+                path,
+                ticket,
+                usage.input_tokens + usage.embedding_tokens,
+                usage.output_tokens,
+                round((time.monotonic() - start) * 1000),
+            )
 
 
 async def generate[T: BaseModel](
@@ -194,21 +220,32 @@ async def generate[T: BaseModel](
     selected = model or settings.llm_model
 
     async def request() -> T:
-        response = await client.chat.completions.create(
-            model=selected,
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": schema.__name__,
-                    "schema": schema.model_json_schema(),
-                    "strict": True,
+        async with _meter(selected) as record:
+            response = await client.chat.completions.create(
+                model=selected,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": schema.__name__,
+                        "schema": schema.model_json_schema(),
+                        "strict": True,
+                    },
                 },
-            },
-            reasoning_effort="low" if selected == "openai/gpt-oss-120b" else omit,
-            max_tokens=4096,
-            temperature=0,
-        )
+                reasoning_effort="low" if selected == "openai/gpt-oss-120b" else omit,
+                max_tokens=budget.MAX_OUTPUT if settings.cloud_ledger_file else 4096,
+                temperature=0,
+            )
+            if response.usage:
+                record.metered_calls = 1
+                record.input_tokens = response.usage.prompt_tokens
+                record.output_tokens = max(
+                    response.usage.completion_tokens,
+                    (getattr(response.usage, "total_tokens", None) or 0) - record.input_tokens,
+                )
         if response.usage:
             _track("metered_calls", 1)
             _track("input_tokens", response.usage.prompt_tokens)
@@ -245,9 +282,15 @@ async def embed(inputs: list[str]) -> list[list[float]]:
     client = _client("embedding")
 
     async def request() -> list[list[float]]:
-        result = await client.embeddings.create(
-            input=inputs, model=settings.embedding_model, encoding_format="float"
-        )
+        async with _meter(settings.embedding_model, len(inputs)) as record:
+            result = await client.embeddings.create(
+                input=inputs, model=settings.embedding_model, encoding_format="float"
+            )
+            if result.usage:
+                record.metered_calls = 1
+                record.embedding_tokens = max(
+                    result.usage.prompt_tokens, getattr(result.usage, "total_tokens", None) or 0
+                )
         if result.usage:
             _track("metered_calls", 1)
             _track("embedding_tokens", result.usage.prompt_tokens)

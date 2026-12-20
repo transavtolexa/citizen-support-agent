@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     embedding_model: str = "Qwen/Qwen3-Embedding-0.6B"
     cloud_base_url: str = "https://foundation-models.api.cloud.ru/v1"
     cloud_parallelism: int = Field(default=18, ge=1, le=18)
+    cloud_ledger_file: Path | None = None
     cloud_timeout: float = Field(default=25, gt=0, le=60)
     worker_parallelism: int = Field(default=12, ge=1, le=48)
     max_pending: int = Field(default=120, ge=1)
