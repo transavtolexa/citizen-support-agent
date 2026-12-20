@@ -27,6 +27,29 @@ test('гражданин получает ответ, возвращается �
   await expect(page.getByLabel('Ваш вопрос')).toHaveCount(0)
 })
 
+test('кнопка вызова оператора сразу ставит вопрос в очередь без генерации', async ({ page }) => {
+  const actions: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    const action = path.match(/^\/api\/v1\/conversations\/\d+\/(handoff|messages)$/)
+    if (request.method() === 'POST' && action) actions.push(action[1]!)
+  })
+  const call = page.getByRole('button', { name: 'Позвать оператора' })
+  await call.click()
+  const waiting = page.getByText(/^Ожидает оператора · № \d+$/)
+  await expect(waiting).toBeVisible()
+  const ticket = await waiting.innerText()
+  await expect(call).toHaveCount(0)
+  await page.reload()
+  await expect(waiting).toHaveText(ticket)
+  expect(actions).toEqual(['handoff'])
+  await page.getByRole('button', { name: 'Завершить' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Ожидание оператора будет отменено')
+  await dialog.getByRole('button', { name: 'Завершить' }).click()
+  await expect(page.getByLabel('Ваш вопрос')).toHaveCount(0)
+})
+
 test('UC-05 в двух браузерных сессиях от первого вопроса до закрытия оператором', async ({
   page,
   browser,
