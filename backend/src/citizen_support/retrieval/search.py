@@ -35,7 +35,8 @@ _FILTERS = """
     AND (:kind = '' OR d.metadata->>'kind'=:kind)
     AND (:document = '' OR d.code=:document)
     AND (NOT :curated OR c.curated)
-    AND (d.metadata->>'region' IS NULL OR lower(d.metadata->>'region')=lower(:region))
+    AND ((NOT :regional_only AND d.metadata->>'region' IS NULL)
+         OR lower(d.metadata->>'region')=lower(:region))
     AND coalesce(cast(d.metadata->>'from_year' AS int),0)<=:year
     AND coalesce(cast(d.metadata->>'to_year' AS int),9999)>=:year
     AND (NOT :specified OR :year<=extract(year FROM cast(d.metadata->>'reviewed' AS date)))
@@ -163,6 +164,7 @@ async def search(
     category: str,
     year: int | None = None,
     region: str | None = None,
+    regional_only: bool = False,
     document_id: str | None = None,
     curated_only: bool = False,
     kind: Kind | None = None,
@@ -184,6 +186,7 @@ async def search(
         "kind": kind or "",
         "curated": curated_only,
         "region": region or "",
+        "regional_only": regional_only,
         "specified": year is not None,
         "year": year if year is not None else date.today().year,
         "depth": max(k * 3, 20),

@@ -82,6 +82,16 @@ async def test_reviewed_card_checks_applicability_without_embedding(knowledge_in
     assert not await search(**args, category="TAX_DEDUCTION", year=2023)
     assert not await search(**args, category="TAX_DEDUCTION", year=2099)
     assert not await search(**args, category="ACCOUNT", year=2025)
+    assert not await search(
+        **args, category="TAX_DEDUCTION", year=2025, region="Москва", regional_only=True
+    )
+    assert not await search(
+        "Ставка налога на землю",
+        category="PROPERTY",
+        region="Москва",
+        regional_only=True,
+        mode="lexical",
+    )
     embed.assert_not_awaited()
 
 
@@ -132,6 +142,10 @@ async def test_revision_and_region_boundaries(knowledge_index, tmp_path, monkeyp
                 hits = await search(query, category="INN", mode=mode, region="Москва")
                 assert "inn" not in {s.document_id for s in hits}
                 assert "registration" in {s.document_id for s in hits}
+                regional = await search(
+                    query, category="INN", mode=mode, region="Москва", regional_only=True
+                )
+                assert {s.document_id for s in regional} == {"registration"}
                 assert not await search(
                     query, category="INN", mode=mode, region="Омск", document_id="registration"
                 )

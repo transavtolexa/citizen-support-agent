@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from opentelemetry import trace
 
-from citizen_support.agent.evidence import ground_batch
+from citizen_support.agent.evidence import ground_batch, safe_material
 from citizen_support.agent.guides import guide_for
 from citizen_support.agent.planning import analyze
 from citizen_support.agent.policy import DOCUMENTS, NO_COVERAGE, Intent, escalate, make_task
@@ -56,7 +56,12 @@ async def retrieve(task: Task, demo: bool, guide: str | None = None) -> list[Sou
     doc = guide or DOCUMENTS[task.category].get(task.subcategory)
     if not doc:
         return []
-    if demo and not task.requires_human:
+    regional_only = bool(
+        task.category == "PROPERTY"
+        and re.search(r"льгот|ставк|размер налога", task.summary, re.I)
+        and not re.search("где|как проверить|сервис", task.summary, re.I)
+    )
+    if demo and not guide and not task.requires_human:
         # General reference cards cannot certify a territorial rate or a personal exemption.
         if (
             task.category == "PROPERTY"
@@ -80,14 +85,18 @@ async def retrieve(task: Task, demo: bool, guide: str | None = None) -> list[Sou
             return []
         if task.subcategory == "EDUCATION" and re.search("брат|сестр|супруг", task.summary, re.I):
             return []
+    query = task.facts
+    if not demo and not guide and re.search(r"почт", task.summary, re.I):
+        query += " по почте почтовое отправление"
     with tracer.start_as_current_span(
         "agent.retrieval", record_exception=False, set_status_on_exception=False
     ):
         return await search(
-            task.facts,
+            query,
             category=task.category,
             year=task.year,
             region=task.region,
+            regional_only=regional_only,
             document_id=doc if demo or guide else None,
             curated_only=demo or bool(guide),
         )
@@ -131,7 +140,14 @@ async def respond(
         requests = [group.create_task(retrieve(t, demo, guide)) for t in pending]
     generation = []
     for task, request in zip(pending, requests, strict=True):
-        sources = request.result()
+        sources = [s for s in request.result() if safe_material(s)]
+        if task.subcategory in ("EDUCATION", "TREATMENT", "SPORT"):
+            # A different social deduction can have the same wording but a different rule.
+            topic = task.subcategory.lower()
+            sources = [s for s in sources if topic in s.document_id.split("_")]
+        if task.category == "NDFL" and re.search("резидент", task.summary, re.I):
+            # Keep the general rule and the annual determination together when available.
+            sources.sort(key=lambda s: s.document_id != "residency")
         task.retrieved = [s.document_id for s in sources]
         expected = guide or DOCUMENTS[task.category].get(task.subcategory)
         note = next((s for s in sources if s.curated and s.document_id == expected), None)

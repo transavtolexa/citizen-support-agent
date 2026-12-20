@@ -45,3 +45,23 @@ def test_wrong_category_period_and_region_block_shortcut():
         {"requires_human": True},
     ):
         assert guide_for(q, task.model_copy(update=patch)) is None
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Можно ли заплатить налог за другого человека?", "Как уплатить налоги за родственника?"],
+)
+def test_payment_for_someone_else_has_specific_guidance(question):
+    task = make_task(local_plan(question, [])[0], 1)
+    assert guide_for(question, task) == "payment_other"
+    assert guide_for(question + " А по доверенности?", task) is None
+
+
+def test_first_filing_can_use_instructions_but_an_unrecognized_filing_cannot():
+    for text, expected in [
+        ("Раньше не подавала декларацию, с чего мне начать?", "declaration"),
+        ("Я никогда не подавал декларацию. Как это сделать?", "declaration"),
+        ("Нашёл декларацию, которую я не подавал. Как это сделать?", None),
+    ]:
+        task = make_task(local_plan(text, [])[0], 1)
+        assert guide_for(text, task) == expected

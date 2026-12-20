@@ -10,6 +10,15 @@ _DEDUCTION = (
     r"(?:социального |налогового )?вычета)"
 )
 _PERIOD = r" (?:за |в )?(20\d\d)(?: год[ау]?| г)?"
+_PAY_FOR_OTHER = re.compile(
+    r"(?:как|можно ли|могу ли я) (?:за|о|у)платить налог(?:и)? за "
+    r"(?:другого человека|другое (?:физическое )?лицо|родственника)"
+)
+_FIRST_FILING = re.compile(
+    r"(?:я )?(?:(?:раньше|никогда|еще|прежде) не (?:подавал|сдавал|заполнял)а?"
+    r"|(?:впервые|первый раз) (?:подаю|сдаю|заполняю)) (?:налоговую )?декларацию"
+    r"(?: 3 ?ндфл)? (?:с чего (?:мне )?начать|как (?:это )?сделать|как ее подать)"
+)
 # Full matches only. Any extra condition (e.g. a deadline, exception or dispute)
 # needs independent retrieval and verification.
 _GUIDES = {
@@ -60,6 +69,10 @@ def guide_for(text: str, task: Task) -> str | None:
     document, pattern = route
     words = " ".join(re.findall(r"\w+", text.casefold().replace("ё", "е")))
     words = re.sub(r"^(?:подскажите )?(?:пожалуйста )?", "", words)
+    if document == "declaration_online" and task.year is None and _FIRST_FILING.fullmatch(words):
+        return "declaration"
+    if document == "payment" and task.year is None and _PAY_FOR_OTHER.fullmatch(words):
+        return "payment_other"
     match = re.fullmatch(pattern, words)
     if not match:
         return None
