@@ -3,9 +3,10 @@
 import asyncio
 import json
 import re
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Sequence
 from datetime import date
+from math import fsum
 from typing import Any, Literal
 
 from prometheus_client import Histogram
@@ -71,29 +72,55 @@ _VECTOR = text(f"""
 """)
 
 
-def fuse(*ranks: Sequence[Source], k: int = 5) -> list[Source]:
+def fuse(
+    *ranks: Sequence[Source],
+    k: int = 5,
+    constant: int = 60,
+    vector_weight: float = 1.0,
+    query: str = "",
+    diversify: bool = False,
+) -> list[Source]:
     """Reciprocal Rank Fusion with each passage contributing at most once per branch."""
     scores: dict[str, float] = {}
     sources: dict[str, Source] = {}
-    for rank in ranks:
+    for branch, rank in enumerate(ranks):
+        weight = vector_weight if branch == 1 else 1.0
         seen: set[str] = set()
         for index, source in enumerate(rank, 1):
             key = source.source_id
             if key in seen:
                 continue
             seen.add(key)
-            scores[key] = scores.get(key, 0) + 1 / (60 + index)
+            scores[key] = scores.get(key, 0) + weight / (constant + index)
             sources[key] = source
-    result = []
+    if query:
+        # A rare term in the body is more informative than a common word in a title.
+        terms = _stems(query)
+        matches = {key: terms & _stems(s.excerpt) for key, s in sources.items()}
+        frequency = Counter(word for words in matches.values() for word in words)
+        for key, words in matches.items():
+            scores[key] *= 1 + fsum(1 / frequency[word] ** 0.5 for word in words)
+    result: list[Source] = []
+    overflow: list[Source] = []
+    per_doc: Counter[str] = Counter()
     excerpts: set[str] = set()
     for key in sorted(scores, key=lambda key: -scores[key]):
         source = sources[key]
-        if source.excerpt not in excerpts:
-            result.append(source)
-            excerpts.add(source.excerpt)
+        if source.excerpt in excerpts:
+            continue
+        excerpts.add(source.excerpt)
+        if diversify and per_doc[source.document_id] >= 2:
+            overflow.append(source)
+            continue
+        per_doc[source.document_id] += 1
+        result.append(source)
         if len(result) >= k:
             break
-    return result
+    return (result + overflow)[:k]
+
+
+def _stems(value: str) -> set[str]:
+    return {word[:5] for word in re.findall(r"[а-яa-z]{5,}", value.casefold().replace("ё", "е"))}
 
 
 async def query_vector(query: str, filters: dict[str, Any]) -> str:
@@ -174,4 +201,6 @@ async def search(
     # A new index may have been published while waiting for the query embedding.
     if revision != await active_revision(space):
         raise IndexUnavailable("Индекс изменился во время поиска. Повторите запрос.")
+    if len(ranks) == 2:
+        return fuse(*ranks, k=k, constant=3, vector_weight=2, query=safe)
     return fuse(*ranks, k=k)
