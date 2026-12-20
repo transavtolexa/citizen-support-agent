@@ -24,7 +24,8 @@ from citizen_support.core.logging import configure
 from citizen_support.core.schemas import Task
 from citizen_support.database.db import engine
 from citizen_support.database.queries import one, rows, run, scalar
-from citizen_support.integrations.cloud import close
+from citizen_support.integrations.cloud import close, embedding_space
+from citizen_support.retrieval.index import active_revision
 
 log = structlog.get_logger(__name__)
 processed = Counter("agent_jobs", "Agent messages", ["outcome"])
@@ -92,6 +93,10 @@ async def process(job: RowMapping) -> None:
                 )
                 await event(db, cid, "agent." + stage)
 
+    # Local risk handling and direct handoff have already run in the API transaction.
+    # Do not pay for model analysis before the corresponding index can be queried.
+    if settings.llm_api_key:
+        await active_revision(embedding_space())
     decisions = await respond(
         body,
         previous,
@@ -118,7 +123,11 @@ async def process(job: RowMapping) -> None:
                 cid=cid,
             )
         # The queued system message already explains a standalone handoff.
-        visible = changed if len(changed) > 1 else [x for x in changed if not x.requires_human]
+        visible = [
+            x
+            for x in changed
+            if x.priority != "URGENT" and (len(changed) > 1 or not x.requires_human)
+        ]
         body, refs, choices = compose(visible)
         if body:
             await append_message(db, cid, "agent", body, sources=refs, choices=choices)

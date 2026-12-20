@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from citizen_support.agent.planning import local_plan
 from citizen_support.agent.policy import DIRECT, FOLLOWUP, GREETING, REASONS, RISK, escalate
-from citizen_support.agent.workflow import SUPPORT, assemble
+from citizen_support.agent.workflow import assemble
 from citizen_support.conversations.store import (
     append_message,
     event,
@@ -129,9 +129,6 @@ async def receive(
                 required.append(task)
     if required:
         await handoff(db, cid, aid, required, mid)
-    if risk:
-        await append_message(db, cid, "agent", REASONS["incident"], sources=[SUPPORT])
-        await event(db, cid, "message.completed")
     if direct or (risk and len(plan) == 1):
         return
     if not await enqueue(db, cid, mid, bool(required) or chat.status == "waiting"):

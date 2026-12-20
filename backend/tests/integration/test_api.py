@@ -244,3 +244,51 @@ async def test_provider_failure_retry_does_not_duplicate_input(
     assert success["conversation"]["stage"] is None
     assert [m["role"] for m in success["items"]] == ["citizen", "system", "agent"]
     assert success["items"][-1]["sources"]
+
+
+async def test_index_switch_stops_paid_analysis_and_preserves_failed_request(
+    clients: list[httpx.AsyncClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from pydantic import SecretStr
+
+    from citizen_support.core.config import settings
+    from citizen_support.workers import runner
+
+    user, operator, _ = clients
+    cid = (await post(user, "conversations")).json()["id"]
+    url = f"conversations/{cid}"
+    model = AsyncMock(side_effect=AssertionError("Model called too early"))
+    monkeypatch.setattr(runner, "respond", model)
+    monkeypatch.setattr(settings, "llm_api_key", SecretStr("fake"))
+    monkeypatch.setattr(settings, "embedding_api_key", SecretStr("fake"))
+    text = "Как узнать ИНН? Как открыть личный кабинет?"
+    assert (await post(user, url + "/messages", text=text)).status_code == 200
+    await step()
+    model.assert_not_awaited()
+    failed = (await user.get(url + "/messages")).json()["conversation"]
+    assert failed["stage"] == "failed"
+    assert (await post(user, url + "/handoff")).status_code == 200
+    aid = failed["appeal_id"]
+    card = (await operator.get(f"operator/appeals/{aid}")).json()
+    assert [task["category"] for task in card["tasks"]] == ["INN", "ACCOUNT"]
+    await post(user, url + "/close")
+
+
+async def test_urgent_support_link_is_delivered_once_before_search(
+    clients: list[httpx.AsyncClient],
+) -> None:
+    user, *_ = clients
+    cid = (await post(user, "conversations")).json()["id"]
+    url = f"conversations/{cid}"
+    response = await post(user, url + "/messages", text="Вижу чужие документы. Как узнать ИНН?")
+    assert response.status_code == 200
+    before = (await user.get(url + "/messages")).json()
+    assert before["conversation"]["status"] == "waiting"
+    assert before["items"][-1]["sources"][0]["source_id"] == "support-static"
+    await step()
+    after = (await user.get(url + "/messages")).json()
+    assert sum("Не пересылайте" in m["text"] for m in after["items"]) == 1
+    assert after["items"][-1]["sources"][0]["url"] == "https://service.nalog.ru/inn.do"
+    await post(user, url + "/close")

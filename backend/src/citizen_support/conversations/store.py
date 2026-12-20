@@ -6,8 +6,8 @@ from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from citizen_support.agent.planning import local_plan
-from citizen_support.agent.policy import escalate
-from citizen_support.agent.workflow import assemble
+from citizen_support.agent.policy import REASONS, escalate
+from citizen_support.agent.workflow import SUPPORT, assemble
 from citizen_support.core.config import settings
 from citizen_support.core.schemas import PRIORITIES, Source, Task
 from citizen_support.database.queries import one, rows, run, scalar
@@ -169,15 +169,27 @@ async def handoff(db: AsyncConnection, cid: int, aid: int, decisions: list[Task]
         RETURNING id""",
         aid=aid,
     )
+    alert = any(x.priority == "URGENT" for x in decisions)
     if fresh:
         await run(db, "UPDATE conversations SET status='waiting' WHERE id=:cid", cid=cid)
         reason = next((x.escalation_reason for x in decisions if x.requires_human), None)
+        # A risk alert is sent immediately with the official support link.
+        explanation = "" if alert else ((reason or "Нужна помощь специалиста.") + " ")
         await append_message(
             db,
             cid,
             "system",
-            f"{reason or 'Нужна помощь специалиста.'} Обращение № {aid} в учебном сервисе ожидает оператора.",
+            f"{explanation}Обращение № {aid} в учебном сервисе ожидает оператора.",
         )
+    if alert and not await scalar(
+        db,
+        """SELECT true FROM messages WHERE conversation_id=:cid AND role='agent'
+        AND id>:mid AND text=:alert LIMIT 1""",
+        cid=cid,
+        mid=mid,
+        alert=REASONS["incident"],
+    ):
+        await append_message(db, cid, "agent", REASONS["incident"], sources=[SUPPORT])
     await event(db, cid, "operator.requested" if fresh else "appeal.updated")
 
 
@@ -185,8 +197,12 @@ async def preserve_pending(db: AsyncConnection, cid: int) -> None:
     """Finish the card even when a claim supersedes an unprocessed composite message."""
     pending = await one(
         db,
-        """SELECT m.id,m.appeal_id,m.text FROM jobs j JOIN messages m
-        ON j.message_id=m.id WHERE j.conversation_id=:cid""",
+        """SELECT m.id,m.appeal_id,m.text FROM conversations c
+        LEFT JOIN jobs j ON j.conversation_id=c.id
+        JOIN messages m ON m.id=coalesce(j.message_id, CASE WHEN c.stage='failed' THEN (
+            SELECT max(id) FROM messages WHERE conversation_id=c.id
+            AND appeal_id=c.appeal_id AND role='citizen'
+        ) END) WHERE c.id=:cid""",
         cid=cid,
     )
     if not pending or pending.appeal_id is None:
