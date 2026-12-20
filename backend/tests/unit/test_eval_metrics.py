@@ -1,0 +1,120 @@
+import pytest
+from pydantic import ValidationError
+
+from evaluation.metrics.scoring import ranking, score
+from evaluation.schema import Case, Goal, Match, Prediction, Result, Review, Turn
+
+GOAL = Goal(
+    category="INN",
+    subcategory="LOOKUP",
+    recipient="REGISTRATION",
+    priority="NORMAL",
+    priority_reason="Нет признаков риска",
+    intent="Узнать номер",
+    decision="ANSWER",
+    facts=["Открыть сервис"],
+    evidence={"inn": "Форма"},
+)
+SINGLE = Case(id="a", family="one", group="reference", prompt="Как найти ИНН?", tasks=[GOAL])
+HANDOFF = Goal(
+    category="ACCOUNT",
+    subcategory="INCIDENT",
+    recipient="TECH_SUPPORT",
+    priority="URGENT",
+    priority_reason="Чужие данные",
+    intent="Сообщить о чужих данных",
+    decision="ESCALATE",
+    escalation_reason="Инцидент",
+    facts=["Подключить специалиста"],
+)
+MULTI = Case(
+    id="b",
+    family="two",
+    group="compound",
+    prompt="Инцидент и вопрос про ИНН",
+    tasks=[HANDOFF, GOAL],
+)
+P = Prediction(
+    task_id=9,
+    summary=GOAL.intent,
+    decision="ANSWER",
+    category=GOAL.category,
+    subcategory=GOAL.subcategory,
+    recipient=GOAL.recipient,
+    priority=GOAL.priority,
+    priority_reason=GOAL.priority_reason,
+    escalation_reason=None,
+    reply="Откройте сервис",
+    sources=["https://service.nalog.ru/inn.do"],
+    retrieved=["forms", "inn"],
+)
+M = Match(goal=1, task_id=9, correct=True, supported=True, understandable=True)
+R = Review(blind_id="opaque", matches=[M], solved=True, useful_turn=1)
+
+
+def outcome(case: Case, *tasks: Prediction) -> Result:
+    return Result(
+        id=case.id,
+        turns=[Turn(user=case.prompt, tasks=list(tasks), seconds=3, operator_seconds=2)],
+        cost_rub=1,
+    )
+
+
+def test_hand_calculated_with_missed_handoff_and_missing_appeal() -> None:
+    missing = SINGLE.model_copy(update={"id": "timeout"})
+    first = outcome(SINGLE, P)
+    second = outcome(MULTI, P)
+    s = score(
+        [SINGLE, MULTI, missing],
+        {"a": first, "b": second},
+        {"a": R, "b": R.model_copy(update={"matches": [M.model_copy(update={"goal": 2})]})},
+        "agent",
+    )
+    assert s["n"] == 3
+    assert s["accuracy"]["value"] == 1 / 3
+    assert s["task_accuracy"]["value"] == 2 / 4
+    assert s["macro_f1"] == pytest.approx((4 / 5 + 0) / 2)
+    assert s["escalation_recall"]["value"] == 0
+    assert s["missed_urgent"]["value"] == 1
+    assert s["recipient_accuracy"]["value"] == 1 / 3
+    assert s["compound_task_recall"]["value"] == 0.5
+    assert s["automation"]["value"] == 1 / 3
+    assert s["correct_automation"]["value"] == 1 / 3
+    assert s["mrr"]["value"] == 1 / 3
+    assert s["rub_per_appeal"] is None
+    assert s["technical_errors"]["value"] == 1 / 3
+
+
+def test_manual_and_unsupported_answers() -> None:
+    result = outcome(SINGLE, P)
+    s = score([SINGLE], {"a": result}, {"a": R}, "manual")
+    assert s["automation"]["value"] == s["correct_automation"]["value"] == 0
+    assert s["answer_accuracy"]["value"] == 1
+    assert s["operator_minutes"]["value"] == 2 / 60
+    assert s["escalation_recall"]["value"] is None
+    unsupported = outcome(SINGLE, P.model_copy(update={"sources": []}))
+    s = score([SINGLE], {"a": unsupported}, {"a": R}, "chat")
+    assert s["automation"]["value"] == 1 and s["correct_automation"]["value"] == 0
+
+
+def test_adjudicate_blind_matches_and_first_required_step() -> None:
+    handoff = P.model_copy(
+        update={"task_id": 8, "decision": "ESCALATE", "escalation_reason": "risk"}
+    )
+    question = P.model_copy(update={"task_id": 8, "decision": "CLARIFY"})
+    review = R.model_copy(
+        update={"matches": [M.model_copy(update={"task_id": 8}), M.model_copy(update={"goal": 2})]}
+    )
+    row = outcome(MULTI, P, handoff)
+    assert score([MULTI], {"b": row}, {"b": review}, "chat")["escalation_recall"]["value"] == 1
+    row.turns.insert(0, outcome(MULTI, P, question).turns[0])
+    assert score([MULTI], {"b": row}, {"b": review}, "chat")["escalation_recall"]["value"] == 0
+    with pytest.raises(ValidationError):
+        Review(blind_id="test", matches=[M, M], useful_turn=None, solved=False)
+    with pytest.raises(ValueError, match="blind review"):
+        score([MULTI], {"b": row}, {}, "agent")
+
+
+def test_rank_unique_documents() -> None:
+    assert ranking({"one", "two"}, ["x", "x", "two", "one"], 2) == (0.5, 0.5, 0.5)
+    assert ranking({"one"}, [], 3) == (0, 0, 0)

@@ -1,0 +1,193 @@
+"""Appeal-level estimators with visible denominators and blinded intent alignment."""
+
+from collections import Counter
+from collections.abc import Sequence
+from statistics import mean
+from typing import Any
+
+from evaluation.schema import PRIORITIES, Case, Mode, Result, Review
+
+
+def fraction(n: float, d: int) -> dict[str, float | None]:
+    return {"numerator": n, "denominator": d, "value": n / d if d else None}
+
+
+def ranking(relevant: set[str], retrieved: Sequence[str], k: int) -> tuple[float, float, float]:
+    """Document Recall@K, reciprocal rank and precision, with duplicate hits removed."""
+    unique = list(dict.fromkeys(retrieved))
+    ranks = [i for i, doc in enumerate(unique, 1) if doc in relevant]
+    hits = sum(i <= k for i in ranks)
+    return hits / len(relevant), (1 / ranks[0] if ranks else 0), hits / k
+
+
+def score(
+    cases: Sequence[Case],
+    results: dict[str, Result],
+    reviews: dict[str, Review],
+    mode: Mode,
+    k: int = 5,
+) -> dict[str, Any]:
+    if not cases or k <= 0:
+        raise ValueError("Provide appeals and a positive retrieval cutoff")
+    counts: Counter[str] = Counter()
+    tp: Counter[str] = Counter()
+    predicted: Counter[str] = Counter()
+    expected: Counter[str] = Counter()
+    errors = []
+    useful_times, labor, costs = [], [], []
+    retrieval = []
+    for case in cases:
+        row = results.get(case.id, Result(id=case.id, turns=[], error="missing"))
+        review = reviews.get(case.id)
+        if row.turns and review is None:
+            raise ValueError(f"{case.id}: missing blind review")
+        goals = case.tasks
+        first = {t.task_id: t for t in row.turns[0].tasks} if row.turns else {}
+        final = {t.task_id: t for t in row.turns[-1].tasks} if row.turns else {}
+        paired = {m.goal: m for m in review.matches} if review else {}
+        timeline: dict[int, int] = {}
+        ids = set()
+        for step, turn in enumerate(row.turns, 1):
+            for task in turn.tasks:
+                ids.add(task.task_id)
+                if task.decision == "ESCALATE":
+                    timeline.setdefault(task.task_id, step)
+        if any(m.goal > len(goals) or m.task_id not in ids for m in paired.values()):
+            raise ValueError(f"{case.id}: alignment outside task range")
+        actual = {t.category for t in first.values()}
+        truth = {g.first for g in goals}
+        expected.update(truth)
+        predicted.update(actual)
+        tp.update(truth & actual)
+        counts["accuracy"] += actual == truth
+        counts["tasks"] += len(goals)
+        if len(goals) > 1:
+            counts["compound_tasks"] += len(goals)
+            counts["compound_matched"] += len(paired)
+        counts["matched"] += len(paired)
+        counts["errors"] += bool(row.error)
+        ok = not row.error and bool(final)
+        complete = ok and len(paired) == len(goals) == len(ids) and set(final) == ids
+        auto = (
+            complete
+            and mode != "manual"
+            and not timeline
+            and all(t.decision in {"ANSWER", "OUT_OF_SCOPE"} for t in final.values())
+        )
+        expected_priority = max((g.priority for g in goals), key=PRIORITIES.index)
+        predicted_priority = max(
+            (t.priority for t in final.values()), key=PRIORITIES.index, default=None
+        )
+        counts["priority"] += expected_priority == predicted_priority
+        if expected_priority == "URGENT":
+            counts["urgent"] += 1
+            counts["missed_urgent"] += predicted_priority != "URGENT"
+        required = answers = 0
+        timely = correct = good_answers = True
+        routed = complete
+        for index, goal in enumerate(goals, 1):
+            match = paired.get(index)
+            before = first.get(match.task_id) if match else None
+            after = final.get(match.task_id) if match else None
+            counts["task_accuracy"] += bool(before and before.category == goal.first)
+            counts["clear"] += bool(match and match.understandable)
+            routed &= bool(after and after.recipient == goal.recipient)
+            valid = bool(match and after and match.correct and after.decision == goal.decision)
+            if goal.decision == "ESCALATE":
+                required += 1
+                timely &= bool(match and timeline.get(match.task_id) == 1 + len(goal.clarify))
+            if goal.decision == "ANSWER":
+                answers += 1
+                valid &= bool(match and match.supported and after and after.sources)
+                good_answers &= valid
+                if mode == "agent":
+                    retrieval.append(
+                        ranking(set(goal.evidence), after.retrieved if after else [], k)
+                    )
+            correct &= valid
+        counts["address"] += routed
+        counts["required"] += bool(required)
+        counts["timely"] += bool(required and timely)
+        counts["handoff"] += bool(timeline)
+        counts["unneeded"] += bool(timeline and not required)
+        counts["answers"] += bool(answers)
+        counts["good_answers"] += bool(answers and good_answers)
+        counts["auto"] += auto
+        successful = auto and correct and not required
+        counts["good_auto"] += successful
+        if case.group != "unrelated":
+            counts["related"] += 1
+            counts["auto_related"] += auto
+            counts["good_auto_related"] += successful
+        counts["solved"] += bool(review and review.solved)
+        if review and review.useful_turn:
+            if review.useful_turn > len(row.turns):
+                raise ValueError(f"{case.id}: invalid useful turn")
+            useful_times.append(sum(t.seconds for t in row.turns[: review.useful_turn]))
+        if (
+            row.turns
+            and (mode != "manual" or all(t.operator_seconds is not None for t in row.turns))
+            and (not timeline or (review and review.specialist_seconds is not None))
+        ):
+            labor.append(
+                (
+                    sum(t.operator_seconds or 0 for t in row.turns)
+                    + (review.specialist_seconds or 0 if review else 0)
+                )
+                / 60
+            )
+        if row.cost_rub is not None:
+            costs.append(row.cost_rub)
+        if (
+            row.error
+            or truth != actual
+            or not routed
+            or not timely
+            or not correct
+            or expected_priority != predicted_priority
+        ):
+            errors.append(case.id)
+
+    n = len(cases)
+    categories = {}
+    for category in sorted(expected.keys() | predicted.keys()):
+        hits = tp[category]
+        categories[category] = {
+            "precision": fraction(hits, predicted[category]),
+            "recall": fraction(hits, expected[category]),
+            "f1": fraction(2 * hits, predicted[category] + expected[category]),
+        }
+    f1 = [float(categories[c]["f1"]["value"] or 0) for c in expected]
+    report: dict[str, Any] = {
+        "n": n,
+        "classification": categories,
+        "macro_f1": mean(f1),
+        "accuracy": fraction(counts["accuracy"], n),
+        "task_accuracy": fraction(counts["task_accuracy"], counts["tasks"]),
+        "task_recall": fraction(counts["matched"], counts["tasks"]),
+        "compound_task_recall": fraction(counts["compound_matched"], counts["compound_tasks"]),
+        "priority_accuracy": fraction(counts["priority"], n),
+        "missed_urgent": fraction(counts["missed_urgent"], counts["urgent"]),
+        "recipient_accuracy": fraction(counts["address"], n),
+        "automation": fraction(counts["auto"], n),
+        "correct_automation": fraction(counts["good_auto"], n),
+        "automation_in_scope": fraction(counts["auto_related"], counts["related"]),
+        "correct_automation_in_scope": fraction(counts["good_auto_related"], counts["related"]),
+        "escalation_recall": fraction(counts["timely"], counts["required"]),
+        "missed_escalations": counts["required"] - counts["timely"],
+        "unnecessary_escalations": fraction(counts["unneeded"], counts["handoff"]),
+        "handoffs": counts["handoff"],
+        "answer_accuracy": fraction(counts["good_answers"], counts["answers"]),
+        "technical_errors": fraction(counts["errors"], n),
+        "solved": fraction(counts["solved"], n),
+        "understandable": fraction(counts["clear"], counts["tasks"]),
+        "first_useful_seconds": fraction(sum(useful_times), len(useful_times)),
+        "without_useful_response": n - len(useful_times),
+        "operator_minutes": fraction(sum(labor), n) if len(labor) == n else None,
+        "rub_per_appeal": fraction(sum(costs), n) if len(costs) == n and mode != "manual" else None,
+        "errors": errors,
+    }
+    if mode == "agent":
+        for col, name in enumerate((f"recall@{k}", "mrr", f"precision@{k}")):
+            report[name] = fraction(sum(r[col] for r in retrieval), len(retrieval))
+    return report
