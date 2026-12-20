@@ -100,7 +100,8 @@ _DEDUCTION_OVERVIEW = re.compile(
     re.I,
 )
 _NEW_REQUEST = re.compile(
-    r"^(?:а |и )?(?:подскажите[, ]+)?(?:как\w*|где|куда|когда|почему|что такое|зачем)\b", re.I
+    r"^(?:а |и )?(?:подскажите[, ]+)?(?:как\w*|где|куда|когда|почему|что такое|зачем|можно (?:ли )?(?:подать|получить|оформить|оплатить))\b",
+    re.I,
 )
 
 
@@ -279,11 +280,13 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
             and len(parts) == 1
             and previous
             and (
-                category == "OTHER"
-                or _RETRY.search(part)
+                _RETRY.search(part)
                 or FOLLOWUP.match(part)
-                and category == previous[-1].category
+                or _AREA.fullmatch(part)
+                or previous[-1].requires_human
+                and sub == "UNCLEAR"
             )
+            and (sub == "UNCLEAR" or category == previous[-1].category)
         ):
             old = previous[-1]
         years = re.findall(r"\b20\d\d\b", part)
@@ -378,6 +381,8 @@ def _reconcile(
             if fallback.continues:
                 item.continues = fallback.continues
                 item.query = fallback.query
+            elif _NEW_REQUEST.match(fallback.summary):
+                item.continues = None
             if fallback.year is not None:
                 item.year = fallback.year
             if fallback.region is not None:

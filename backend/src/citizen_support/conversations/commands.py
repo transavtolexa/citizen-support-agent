@@ -1,10 +1,8 @@
 from fastapi import HTTPException
-from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from citizen_support.agent.planning import local_plan
 from citizen_support.agent.policy import (
-    FOLLOWUP,
     GREETING,
     REASONS,
     escalate,
@@ -57,23 +55,17 @@ async def enqueue(db: AsyncConnection, cid: int, mid: int, urgent: bool = False)
     return True
 
 
-async def _appeal(db: AsyncConnection, chat: RowMapping, body: str, direct: bool) -> int:
-    if chat.appeal_id and (
-        chat.appeal_status not in ("RESOLVED_BY_AGENT", "CANCELLED")
-        or direct
-        or FOLLOWUP.match(body)
-    ):
-        return int(chat.appeal_id)
+async def _new_appeal(db: AsyncConnection, cid: int, body: str) -> int:
     aid = int(
         await scalar(
             db,
             """INSERT INTO appeals(conversation_id,summary,status)
         VALUES(:cid,:summary,'RECEIVED') RETURNING id""",
-            cid=chat.id,
+            cid=cid,
             summary=body[:240],
         )
     )
-    await run(db, "UPDATE conversations SET appeal_id=:aid WHERE id=:cid", aid=aid, cid=chat.id)
+    await run(db, "UPDATE conversations SET appeal_id=:aid WHERE id=:cid", aid=aid, cid=cid)
     return aid
 
 
@@ -111,15 +103,24 @@ async def receive(
         await append_message(db, cid, "agent", "Здравствуйте! Чем помочь по вопросам ФНС?")
         await event(db, cid, "message.completed")
         return
-    aid = await _appeal(db, chat, body, direct)
+    aid = chat.appeal_id if chat.appeal_status != "CANCELLED" else None
+    previous = await tasks_for(db, aid) if aid else []
+    plan = local_plan(body, previous)
+    # Opening a new appeal and updating a task must use the same context decision.
+    # While an operator is pending, even independent tasks stay in the shared card.
+    if not aid or (
+        chat.appeal_status == "RESOLVED_BY_AGENT"
+        and not direct
+        and not any(intent.continues for intent in plan)
+    ):
+        aid = await _new_appeal(db, cid, body)
+        previous = []
     mid = await append_message(db, cid, "citizen", body)
     if REDACTED in body:
         await append_message(
             db, cid, "system", "В сообщении обнаружены и скрыты чувствительные сведения."
         )
     await event(db, cid, "message.accepted")
-    previous = await tasks_for(db, aid)
-    plan = local_plan(body, previous)
     initial = assemble(plan, previous, mid)
     required = [t for t in initial if mid in t.message_ids and t.requires_human]
     if direct and not risk:
