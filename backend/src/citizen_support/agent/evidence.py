@@ -83,29 +83,79 @@ def validate(proposal: Proposal, verdict: Verdict, sources: list[Source]) -> Dra
     )
 
 
-async def ground(task: Task, sources: list[Source], demo: bool) -> Draft:
-    if not sources:
-        return Draft(
-            reason="Нет применимых материалов для запрошенного периода, региона или процедуры."
-        )
-    if demo:
-        excerpt = next((s for s in sources if s.curated), None)
-        if not excerpt:
-            return Draft(reason="Справка для этого случая не проверена.")
-        return Draft(status="READY", text=excerpt.excerpt, sources=[excerpt], reason=None)
+class TaskProposal(Proposal):
+    task_id: int
 
+
+class TaskVerdict(Verdict):
+    task_id: int
+
+
+class Proposals(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answers: list[TaskProposal]
+
+
+class Verdicts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answers: list[TaskVerdict]
+
+
+_BATCH_RULES = """ Верни по одному результату для каждой задачи с точным task_id.
+Не смешивай фрагменты разных задач. Оцени каждую задачу отдельно."""
+
+
+async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draft]:
+    """Two model requests per message regardless of the number of answerable tasks."""
     from citizen_support.integrations.cloud import generate
 
-    evidence = {
-        "question": task.summary,
-        "facts": task.facts,
-        "year": task.year,
-        "region": task.region,
-        "passages": [s.model_dump(exclude={"url"}) for s in sources[:5]],
-    }
-    proposal = await generate(_INSTRUCTION, json.dumps(evidence, ensure_ascii=False), Proposal)
-    if not proposal.claims or proposal.conflict:
-        return Draft(reason="В материалах не нашлось согласованного ответа.")
-    evidence["claims"] = [c.model_dump() for c in proposal.claims]
-    verdict = await generate(_VERIFICATION, json.dumps(evidence, ensure_ascii=False), Verdict)
-    return validate(proposal, verdict, sources[:5])
+    evidence = [
+        {
+            "task_id": task.task_id,
+            "question": task.summary,
+            "facts": task.facts,
+            "year": task.year,
+            "region": task.region,
+            "passages": [s.model_dump(exclude={"url"}) for s in sources[:5]],
+        }
+        for task, sources in pairs
+    ]
+    response = await generate(
+        _INSTRUCTION + _BATCH_RULES, json.dumps(evidence, ensure_ascii=False), Proposals
+    )
+    proposed = {a.task_id: a for a in response.answers}
+    expected = {task.task_id for task, _ in pairs}
+    if set(proposed) != expected or len(response.answers) != len(expected):
+        raise ValueError("Unexpected task IDs in generation")
+    checks = []
+    result: dict[int, Draft] = {}
+    for item, (task, sources) in zip(evidence, pairs, strict=True):
+        proposal = proposed[task.task_id]
+        # Reject ungrounded output before forwarding it to a second model call.
+        provisional = validate(
+            proposal,
+            Verdict(
+                supported=[True] * len(proposal.claims),
+                applicable=True,
+                complete=True,
+                conflict=False,
+            ),
+            sources[:5],
+        )
+        if provisional.status == "UNAVAILABLE":
+            result[task.task_id] = provisional
+        else:
+            checks.append(item | {"claims": [c.model_dump() for c in proposal.claims]})
+    if checks:
+        checked = await generate(
+            _VERIFICATION + _BATCH_RULES, json.dumps(checks, ensure_ascii=False), Verdicts
+        )
+        decisions = {v.task_id: v for v in checked.answers}
+        if set(decisions) != expected - result.keys() or len(checked.answers) != len(checks):
+            raise ValueError("Unexpected task IDs in verification")
+        for task, sources in pairs:
+            if task.task_id in decisions:
+                result[task.task_id] = validate(
+                    proposed[task.task_id], decisions[task.task_id], sources[:5]
+                )
+    return result

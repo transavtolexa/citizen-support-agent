@@ -2,7 +2,7 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable
 
-from citizen_support.agent.evidence import ground
+from citizen_support.agent.evidence import ground_batch
 from citizen_support.agent.planning import analyze
 from citizen_support.agent.policy import DOCUMENTS, Intent, escalate, make_task
 from citizen_support.core.config import settings
@@ -50,7 +50,7 @@ async def retrieve(task: Task, demo: bool) -> list[Source]:
     doc = DOCUMENTS[task.category].get(task.subcategory)
     if not doc:
         return []
-    if demo:
+    if demo and not task.requires_human:
         # General reference cards cannot certify a territorial rate or a personal exemption.
         if (
             task.category == "PROPERTY"
@@ -84,6 +84,17 @@ async def retrieve(task: Task, demo: bool) -> list[Source]:
     )
 
 
+# Only an exact, context-free FAQ match may reuse the reviewed wording in live mode.
+_FAQ = {
+    "как узнать свой инн": "inn",
+    "как узнать инн": "inn",
+    "как подать 3-ндфл онлайн": "declaration",
+    "как заплатить налоги онлайн": "payment",
+    "где найти налоговое уведомление": "notification",
+    "как войти в личный кабинет": "account",
+}
+
+
 async def respond(
     text: str,
     previous: list[Task],
@@ -95,7 +106,13 @@ async def respond(
     demo = not settings.llm_api_key
     intents = await analyze(mask(text), previous, history, demo)
     tasks = assemble(intents, previous, message_id)
-    current = [t for t in tasks if not any(t is old for old in previous)]
+    unchanged = {id(t) for t in previous}
+    current = [t for t in tasks if id(t) not in unchanged]
+    faq = (
+        _FAQ.get(mask(text).lower().replace("‐", "-").rstrip("?!. "))
+        if not previous and len(current) == 1
+        else None
+    )
     pending = [
         t
         for t in current
@@ -112,15 +129,15 @@ async def respond(
         return tasks
     if progress:
         await progress("searching", [])
-    results = await asyncio.gather(*(retrieve(t, demo) for t in pending))
-    if progress:
-        await progress("verifying", [])
-
-    async def finish(task: Task, sources: list[Source]) -> None:
+    # TaskGroup also cancels siblings when one retrieval fails or the job is superseded.
+    async with asyncio.TaskGroup() as group:
+        requests = [group.create_task(retrieve(t, demo)) for t in pending]
+    generation = []
+    for task, request in zip(pending, requests, strict=True):
+        sources = request.result()
         task.retrieved = [s.document_id for s in sources]
+        note = next((s for s in sources if s.curated), None)
         if task.requires_human:
-            # General guidance can accompany, but never resolve, an individual case.
-            note = next((s for s in sources if s.curated), None)
             if note:
                 task.draft = Draft(
                     status="PARTIAL",
@@ -128,8 +145,24 @@ async def respond(
                     sources=[note],
                     reason="Общая справка. Проверьте обстоятельства обращения и добавьте канал связи.",
                 )
-            return
-        task.draft = await ground(task, sources, demo)
+            continue
+        if not sources or demo and not note:
+            reason = "Нет проверенных материалов для этой процедуры, периода или региона."
+            escalate(task, reason)
+            if progress:
+                await progress("handoff", [task])
+        elif note and (demo or note.document_id == faq):
+            task.draft = Draft(status="READY", text=note.excerpt, sources=[note], reason=None)
+        else:
+            generation.append((task, sources))
+    if progress:
+        await progress("verifying", [])
+    drafts = await ground_batch(generation) if generation else {}
+    for task in pending:
+        if task.requires_human:
+            continue
+        if task.task_id in drafts:
+            task.draft = drafts[task.task_id]
         if task.draft.status != "READY":
             escalate(task, task.draft.reason or "Недостаточно оснований для ответа.")
             if progress:
@@ -137,8 +170,6 @@ async def respond(
         else:
             task.decision = "ANSWER"
             task.reply = task.draft.text or ""
-
-    await asyncio.gather(*(finish(t, s) for t, s in zip(pending, results, strict=True)))
     return tasks
 
 

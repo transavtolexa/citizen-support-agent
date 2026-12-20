@@ -70,3 +70,109 @@ async def test_emergencies_bypass_model(monkeypatch: pytest.MonkeyPatch) -> None
         tasks = await workflow.respond(message, [], [])
         assert tasks[0].requires_human
     assert workflow.compose(tasks)[1] == [workflow.SUPPORT]
+
+
+async def test_batch_isolation_and_cloud_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from citizen_support.agent.evidence import Proposals, Verdicts
+    from citizen_support.agent.planning import local_plan
+    from citizen_support.agent.policy import Plan
+    from citizen_support.integrations import cloud
+
+    calls = []
+    question = "Как узнать ИНН? Как подать декларацию?"
+
+    async def lookup(task: Task, demo: bool) -> list[Source]:
+        assert not demo
+        return [REFERENCE.model_copy(update={"source_id": str(task.task_id)})]
+
+    async def generate(system, prompt, schema):
+        calls.append(schema)
+        assert "123456789012" not in prompt
+        if schema is Plan:
+            return Plan(intents=local_plan(question, []))
+        requests = json.loads(prompt)
+        if schema is Proposals:
+            assert len(requests) == 2
+            # The second answer illegally reuses the first task's citation.
+            return Proposals.model_validate(
+                {
+                    "answers": [
+                        {
+                            "task_id": uid,
+                            "claims": [
+                                {
+                                    "text": REFERENCE.excerpt,
+                                    "source_id": "1",
+                                    "quote": REFERENCE.excerpt,
+                                }
+                            ],
+                            "complete": True,
+                            "conflict": False,
+                        }
+                        for uid in (2, 1)
+                    ]
+                }
+            )
+        assert schema is Verdicts and len(requests) == 1
+        return Verdicts.model_validate(
+            {
+                "answers": [
+                    {
+                        "task_id": 1,
+                        "supported": [True],
+                        "applicable": True,
+                        "complete": True,
+                        "conflict": False,
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(workflow, "retrieve", lookup)
+    monkeypatch.setattr(workflow.settings, "llm_api_key", SecretStr("dummy"))
+    monkeypatch.setattr(cloud, "generate", generate)
+    tasks = await workflow.respond(question, [], ["Гражданин: ИНН 123456789012"])
+    assert calls == [Plan, Proposals, Verdicts]
+    assert [t.decision for t in tasks] == ["ANSWER", "ESCALATE"]
+    assert tasks[1].draft.text is None
+
+
+async def test_unsafe_cloud_question_is_never_published(monkeypatch: pytest.MonkeyPatch) -> None:
+    from citizen_support.agent.planning import local_plan
+    from citizen_support.agent.policy import Plan
+    from citizen_support.integrations import cloud
+
+    async def generate(system, prompt, schema):
+        [intent] = local_plan("Хочу вернуть налог", [])
+        intent.question = "Пришлите паспорт и ваш ИНН?"
+        return Plan(intents=[intent])
+
+    monkeypatch.setattr(workflow.settings, "llm_api_key", SecretStr("dummy"))
+    monkeypatch.setattr(cloud, "generate", generate)
+    [task] = await workflow.respond("Хочу вернуть налог", [], [])
+    assert task.requires_human and task.question is None and "паспорт" not in task.reply
+
+
+async def test_exact_faq_still_requires_model_analysis_and_matching_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from citizen_support.agent.planning import local_plan
+    from citizen_support.agent.policy import Plan
+    from citizen_support.integrations import cloud
+
+    calls = []
+
+    async def lookup(task: Task, demo: bool) -> list[Source]:
+        return [REFERENCE]
+
+    async def generate(system, prompt, schema):
+        calls.append(schema)
+        return Plan(intents=local_plan("Как узнать свой ИНН?", []))
+
+    monkeypatch.setattr(workflow, "retrieve", lookup)
+    monkeypatch.setattr(workflow.settings, "llm_api_key", SecretStr("dummy"))
+    monkeypatch.setattr(cloud, "generate", generate)
+    [task] = await workflow.respond("Как узнать свой ИНН?", [], [])
+    assert task.reply == REFERENCE.excerpt and task.decision == "ANSWER" and calls == [Plan]
