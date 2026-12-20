@@ -428,3 +428,35 @@ async def test_adjacent_conditions_stay_together_without_unasked_filing_steps(mo
     monkeypatch.setattr(cloud, "generate", generate)
     draft = (await ground_batch([(task, [source])]))[1]
     assert draft.text == original
+
+
+async def test_repair_lists_only_valid_paragraphs_and_never_redirects_a_citation(monkeypatch):
+    task = make_task(local_plan("Как войти в кабинет?", [])[0], 1)
+    other = SOURCE.model_copy(update={"source_id": "other", "excerpt": "Другой порядок обращения."})
+    attempts = 0
+
+    async def generate(system, prompt, schema):
+        nonlocal attempts
+        attempts += 1
+        assert schema is Proposals
+        [item] = json.loads(prompt)
+        if attempts == 2:
+            assert '{"1": ["p1", "p2"], "2": ["p1"]}' in item["problem"]
+        return schema.model_validate(
+            {
+                "answers": [
+                    {
+                        "task_id": 1,
+                        "complete": True,
+                        "conflict": False,
+                        "claims": [
+                            {"text": "Войти можно через ЕСИА.", "source_id": "2", "quote": "p2"}
+                        ],
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(cloud, "generate", generate)
+    draft = (await ground_batch([(task, [SOURCE, other])]))[1]
+    assert attempts == 2 and draft.status == "UNAVAILABLE" and not draft.sources

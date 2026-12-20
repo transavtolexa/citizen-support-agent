@@ -432,7 +432,17 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
                 _EXCLUSIVE_ERROR,
                 _FORMAT_ERROR,
             ):
-                repairs[task_id] = item | {"problem": provisional.reason}
+                problem = provisional.reason
+                if problem == _QUOTE_ERROR:
+                    # The model can copy a paragraph number into source_id. Display
+                    # the valid pairs without guessing which passage it meant.
+                    keys = {source_id: list(paragraphs[source_id]) for source_id in groups[task_id]}
+                    problem += (
+                        " Номер абзаца не определяет номер источника. Сначала найди текст "
+                        "основания. Скопируй source_id из содержащего его объекта passages. "
+                        "Допустимые quote для каждого source_id: " + json.dumps(keys)
+                    )
+                repairs[task_id] = item | {"problem": problem}
             return
         proposed[task_id] = proposal
         result.pop(task_id, None)
