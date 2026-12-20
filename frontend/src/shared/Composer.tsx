@@ -43,6 +43,7 @@ export function Composer({
       <textarea
         ref={ref}
         autoComplete="off"
+        readOnly={disabled}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {

@@ -143,6 +143,7 @@ export function HistoryPanel({
         <input
           autoFocus
           type="search"
+          maxLength={150}
           id="search"
           placeholder="Поиск по диалогам"
           aria-label="Поиск по диалогам"

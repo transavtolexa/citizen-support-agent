@@ -1101,7 +1101,7 @@
     background: var(--tint);
     color: var(--ink);
   }
-  #opThread .visitor .bubble {
+  #opThread .line.visitor .bubble {
     background: var(--paper);
     border-radius: 5px 18px 18px;
   }

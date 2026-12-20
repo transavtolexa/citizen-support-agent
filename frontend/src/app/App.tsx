@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react'
+import { useLayoutEffect, lazy, Suspense } from 'react'
 import { Navigate, Route, Routes, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Chat } from '../features/chat/Chat'
@@ -9,6 +9,7 @@ import { ErrorNote, Loading } from '../shared/ui'
 import { useUpdates } from '../shared/live'
 import { useUI } from './store'
 
+const Operator = lazy(() => import('../features/operator/Operator'))
 function Citizen({ session }: { session: Session }) {
   const { chatId } = useParams()
   const id = chatId ? Number(chatId) : 0
@@ -45,6 +46,14 @@ export function App() {
         <Routes>
           <Route path="/" element={<Citizen session={session.data} />} />
           <Route path="/chat/:chatId" element={<Citizen session={session.data} />} />
+          <Route
+            path="/operator"
+            element={
+              <Suspense fallback={<Loading />}>
+                <Operator session={session.data} />
+              </Suspense>
+            }
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>

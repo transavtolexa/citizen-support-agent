@@ -1,0 +1,164 @@
+@layer components {
+  .login {
+    display: grid;
+    place-items: center;
+    overflow: auto;
+    flex: 1;
+    padding: 20px;
+  }
+  .login form {
+    width: min(440px, 100%);
+    display: grid;
+    gap: 15px;
+    padding: clamp(20px, 4vw, 36px);
+    border-radius: 24px;
+    background: var(--paper);
+    box-shadow: var(--lift);
+  }
+  .login .lucide {
+    height: 44px;
+    width: 44px;
+    color: var(--blue);
+  }
+  .login h1 {
+    font-size: 26px;
+    letter-spacing: -0.7px;
+  }
+  .login label {
+    display: grid;
+    gap: 5px;
+    font-weight: 550;
+  }
+  .login input {
+    width: 100%;
+    font-size: 16px;
+  }
+  .login p {
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .login code {
+    font-size: 13px;
+    border-radius: 12px;
+    padding: 10px 12px;
+    color: var(--subtitle);
+    background: var(--soft);
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  #registry .filtered {
+    background: var(--tint);
+    color: var(--blue);
+  }
+  #registry .seg {
+    margin-top: 8px;
+  }
+  .filters {
+    display: grid;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .filters label {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .filters select {
+    width: 100%;
+    display: block;
+    padding: 7px 10px;
+    font-size: 14px;
+    color: var(--ink);
+  }
+  .ticket .row {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .ticket .row small {
+    font-size: 12px;
+  }
+  .ticket > small {
+    overflow-wrap: anywhere;
+    width: 100%;
+  }
+  .ticketBar small,
+  .task,
+  .why {
+    overflow-wrap: anywhere;
+  }
+  .task + .task {
+    margin-top: 26px;
+    border-top: 1px solid var(--outline);
+    padding-top: 23px;
+  }
+  .task .tag {
+    margin: 8px 5px 0 0;
+  }
+  #inspect label {
+    margin: 11px 0 5px;
+  }
+  #inspect select,
+  #inspect textarea {
+    display: block;
+    color: var(--ink);
+    padding: 7px 10px;
+    margin-top: 4px;
+    resize: vertical;
+  }
+  #inspect select:disabled {
+    opacity: 1;
+    color: var(--subtitle);
+    background: var(--soft);
+    border-color: var(--line);
+  }
+  #inspect .why {
+    margin: 12px 0;
+  }
+  .why p + p {
+    margin-top: 6px;
+  }
+  #inspect .why small {
+    display: block;
+    margin-top: 4px;
+  }
+  #inspect .source small {
+    display: block;
+    max-height: 64px;
+    overflow: auto;
+  }
+  .reply-sources {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 6px 0 10px;
+    max-height: 110px;
+    overflow: auto;
+  }
+  .reply-sources button {
+    max-width: 100%;
+    background: var(--paper);
+  }
+  .reply-sources .lucide {
+    width: 15px;
+    height: 15px;
+  }
+  @media (max-width: 540px) {
+    #inspect select,
+    #inspect textarea,
+    #registry select,
+    #registry input,
+    #opCompose .composer textarea {
+      font-size: 16px;
+    }
+    .ticketBar {
+      padding: 10px 14px;
+      min-height: 64px;
+    }
+    #opCompose {
+      padding: 5px 12px max(12px, env(safe-area-inset-bottom));
+    }
+    #operator .ticketBar h2 {
+      font-size: 16px;
+    }
+  }
+}

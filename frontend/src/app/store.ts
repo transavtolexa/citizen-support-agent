@@ -6,7 +6,6 @@ interface UIState {
   drafts: Record<string, string>
   lastChat: number | null
   setDraft: (key: string, text: string) => void
-  clearOperator: () => void
 }
 
 // Unsent text stays in memory. Persist only the colour preference.
@@ -20,8 +19,4 @@ export const useUI = create<UIState>((set) => ({
   drafts: {},
   lastChat: null,
   setDraft: (key, text) => set(({ drafts }) => ({ drafts: { ...drafts, [key]: text } })),
-  clearOperator: () =>
-    set(({ drafts }) => ({
-      drafts: Object.fromEntries(Object.entries(drafts).filter(([key]) => !key.startsWith('op:'))),
-    })),
 }))

@@ -77,7 +77,7 @@ export interface Task extends TaskEdit {
   escalation_reason: string | null
   draft: Draft
   question: string | null
-  original: (Classification & { draft: Draft }) | null
+  original: (Classification & { draft: Draft; priority_reason: string }) | null
 }
 
 export interface Appeal {
