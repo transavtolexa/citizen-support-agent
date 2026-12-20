@@ -785,11 +785,16 @@
               }
             ],
             "title": "Operator"
+          },
+          "simulation_only": {
+            "title": "Simulation Only",
+            "type": "boolean"
           }
         },
         "required": [
           "operator",
           "demo",
+          "simulation_only",
           "knowledge"
         ],
         "title": "Session",

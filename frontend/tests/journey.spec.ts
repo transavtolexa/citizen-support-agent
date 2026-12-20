@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test'
 test.beforeEach(async ({ page }) => {
   const response = await page.request.get('/api/v1/session')
   expect(response.ok()).toBe(true)
-  expect((await response.json()).demo, 'Для проверки нужен демонстрационный стенд').toBe(true)
+  expect((await response.json()).simulation_only, 'Для проверки нужен стенд без ключей').toBe(true)
   await page.goto('/')
 })
 

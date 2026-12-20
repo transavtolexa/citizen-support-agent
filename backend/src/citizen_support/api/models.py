@@ -20,6 +20,7 @@ type Status = Literal[
 class Session(BaseModel):
     operator: str | None
     demo: bool
+    simulation_only: bool
     knowledge: dict[str, str]
 
 

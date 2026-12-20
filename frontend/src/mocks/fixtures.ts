@@ -3,6 +3,7 @@ import type { Conversation, Message, Session, Source } from '../shared/contracts
 export const session: Session = {
   operator: null,
   demo: true,
+  simulation_only: true,
   knowledge: { state: 'ready', detail: 'Готово' },
 }
 

@@ -292,3 +292,18 @@ async def test_urgent_support_link_is_delivered_once_before_search(
     assert sum("Не пересылайте" in m["text"] for m in after["items"]) == 1
     assert after["items"][-1]["sources"][0]["url"] == "https://service.nalog.ru/inn.do"
     await post(user, url + "/close")
+
+
+@pytest.mark.parametrize("configured", ["llm_api_key", "embedding_api_key"])
+async def test_partial_configuration_is_not_free_simulation(
+    clients: list[httpx.AsyncClient], monkeypatch: pytest.MonkeyPatch, configured: str
+) -> None:
+    from pydantic import SecretStr
+
+    from citizen_support.core.config import settings
+
+    user, *_ = clients
+    assert (await user.get("session")).json()["simulation_only"]
+    monkeypatch.setattr(settings, configured, SecretStr("fake"))
+    session = (await user.get("session")).json()
+    assert session["demo"] and not session["simulation_only"]

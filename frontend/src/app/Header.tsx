@@ -27,9 +27,11 @@ export function About({ session }: { session: Session }) {
           вымышленные сведения.
           <br />
           <br />
-          {session.demo
-            ? 'Демонстрационный режим. Часть вычислений или все ответы имитируются.'
-            : 'Генерация и поиск подключены к Cloud.ru.'}
+          {session.simulation_only
+            ? 'Демонстрационный режим без обращений к Cloud.ru.'
+            : session.demo
+              ? 'Подключён один ключ Cloud.ru. Часть запросов может быть платной.'
+              : 'Заданы ключи Cloud.ru для генерации и поиска.'}
           <br />
           {session.knowledge.detail}
         </>
@@ -69,7 +71,9 @@ export function Header({ session, operator = false, mobileMenu, children, onLogo
           Налоговый <b>помощник</b>
         </span>
       </Link>
-      {session.demo && <span className="tag demo">Демо</span>}
+      {session.demo && (
+        <span className="tag demo">{session.simulation_only ? 'Демо' : 'Демо + API'}</span>
+      )}
       <div className="grow" />
       {operator && (
         <Button asChild id="backToCitizen">

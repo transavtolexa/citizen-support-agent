@@ -96,14 +96,21 @@ async def issue(response: Response, name: str | None = None) -> None:
     )
 
 
+async def session_info(name: str | None) -> Session:
+    return Session(
+        operator=name,
+        demo=settings.demo,
+        simulation_only=not (settings.llm_api_key or settings.embedding_api_key),
+        knowledge=await status(),
+    )
+
+
 @router.get("/session")
 async def session(request: Request, response: Response) -> Session:
     if not await identity(request, GUEST):
         await issue(response)
     operator = await identity(request, STAFF)
-    return Session(
-        operator=operator.name if operator else None, demo=settings.demo, knowledge=await status()
-    )
+    return await session_info(operator.name if operator else None)
 
 
 @router.post("/operator/login")
@@ -114,7 +121,7 @@ async def login(data: Login, response: Response, request: Request) -> Session:
     if await identity(request, STAFF):
         raise HTTPException(409, "Сначала выйдите из кабинета.")
     await issue(response, data.name)
-    return Session(operator=data.name, demo=settings.demo, knowledge=await status())
+    return await session_info(data.name)
 
 
 @router.post("/operator/logout")
@@ -125,7 +132,7 @@ async def logout(response: Response, actor: Annotated[Actor, Depends(staff)]) ->
             db, "SELECT pg_notify('citizen_events', :data)", data=json.dumps({"logout": actor.id})
         )
     response.delete_cookie(STAFF, path="/api/v1")
-    return Session(operator=None, demo=settings.demo, knowledge=await status())
+    return await session_info(None)
 
 
 @dataclass

@@ -1,6 +1,7 @@
 export interface Session {
   operator: string | null
   demo: boolean
+  simulation_only: boolean
   knowledge: { state: string; detail: string }
 }
 
