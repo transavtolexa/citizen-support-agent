@@ -1,0 +1,161 @@
+"""Hybrid FNS retrieval. PostgreSQL determines provenance and applicability for both ranks."""
+
+import asyncio
+import json
+import re
+from collections import OrderedDict
+from collections.abc import Sequence
+from datetime import date
+from typing import Any, Literal
+
+from prometheus_client import Histogram
+from sqlalchemy import text
+
+from citizen_support.core.privacy import REDACTED, mask
+from citizen_support.core.schemas import Source
+from citizen_support.database.db import engine
+from citizen_support.integrations import cloud
+from citizen_support.retrieval.ingest import digest
+
+type Mode = Literal["lexical", "vector", "hybrid"]
+type Kind = Literal["service", "guide", "regulation"]
+_cache: OrderedDict[str, str] = OrderedDict()
+CACHE_LIMIT = 256
+db_latency = Histogram("retrieval_db_seconds", "PostgreSQL retrieval latency", ["branch"])
+_IDENTIFIER = re.compile(
+    r"\b(?:ст(?:атья|\.)?\s*(\d{1,3}(?:\.\d+)?)|(3-ндфл|2-2-уч[её]т|енс|енп|инн))\b", re.I
+)
+
+_FILTERS = """
+    d.active AND EXISTS (SELECT 1 FROM kb_status WHERE revision=:revision)
+    AND d.metadata->>'category'=:category
+    AND d.metadata->>'audience'='individual'
+    AND (:kind = '' OR d.metadata->>'kind'=:kind)
+    AND (:document = '' OR d.code=:document)
+    AND (NOT :curated OR c.curated)
+    AND (d.metadata->>'region' IS NULL OR lower(d.metadata->>'region')=lower(:region))
+    AND coalesce(cast(d.metadata->>'from_year' AS int),0)<=:year
+    AND coalesce(cast(d.metadata->>'to_year' AS int),9999)>=:year
+    AND (NOT :specified OR :year<=extract(year FROM cast(d.metadata->>'reviewed' AS date)))
+"""
+_PROJECTION = """
+    c.source_id, d.code AS document_id, d.metadata->>'title' AS title,
+    d.metadata->>'url' AS url, c.section, c.excerpt, c.version, c.curated
+"""
+_LEXICAL = text(f"""
+    WITH input AS (SELECT websearch_to_tsquery('russian',:words) AS terms)
+    SELECT {_PROJECTION}
+    FROM kb_chunk c JOIN kb_document d ON d.version=c.version CROSS JOIN input
+    WHERE {_FILTERS} AND (c.terms @@ input.terms OR
+        to_tsvector('russian',d.metadata->>'title') @@ input.terms)
+    ORDER BY
+        CASE WHEN :code <> '' AND strpos(lower(c.section||' '||c.excerpt),:code)>0 THEN 1 ELSE 0 END DESC,
+        ts_rank_cd(c.terms,input.terms,32)+
+            ts_rank_cd(to_tsvector('russian',d.metadata->>'title'),input.terms,32) DESC,
+        c.source_id LIMIT :depth
+""")
+_VECTOR = text(f"""
+    SELECT {_PROJECTION}
+    FROM kb_embedding e
+    JOIN kb_chunk c ON e.content_hash=c.content_hash
+    JOIN kb_document d ON d.version=c.version
+    WHERE {_FILTERS} AND e.space=:space
+    ORDER BY e.embedding <=> cast(:vector AS vector), c.source_id
+    LIMIT :depth
+""")
+
+
+def fuse(*ranks: Sequence[Source], k: int = 5) -> list[Source]:
+    """Reciprocal Rank Fusion with each passage contributing at most once per branch."""
+    scores: dict[str, float] = {}
+    sources: dict[str, Source] = {}
+    for rank in ranks:
+        seen: set[str] = set()
+        for index, source in enumerate(rank, 1):
+            key = source.source_id
+            if key in seen:
+                continue
+            seen.add(key)
+            scores[key] = scores.get(key, 0) + 1 / (60 + index)
+            sources[key] = source
+    result = []
+    excerpts: set[str] = set()
+    for key in sorted(scores, key=lambda key: -scores[key]):
+        source = sources[key]
+        if source.excerpt not in excerpts:
+            result.append(source)
+            excerpts.add(source.excerpt)
+        if len(result) >= k:
+            break
+    return result
+
+
+async def query_vector(query: str, filters: dict[str, Any]) -> str:
+    """The cache never stores raw queries or answers, only digests and serialized vectors."""
+    key = digest(json.dumps([query, filters], sort_keys=True, ensure_ascii=False))
+    if key in _cache:
+        _cache.move_to_end(key)
+        return _cache[key]
+    vector = json.dumps((await cloud.embed([query]))[0], allow_nan=False)
+    if REDACTED not in query and len(query) <= 200:
+        _cache[key] = vector
+        if len(_cache) > CACHE_LIMIT:
+            _cache.popitem(last=False)
+    return vector
+
+
+async def _rank(branch: Mode, query: str, filters: dict[str, Any]) -> list[Source]:
+    if branch == "lexical":
+        ref = _IDENTIFIER.search(query)
+        code = next((group for group in ref.groups() if group), "") if ref else ""
+        words = " OR ".join(re.findall(r"\w+(?:-\w+)*", query)[:48])
+        params = dict(filters, words=words, code=code.lower())
+        sql = _LEXICAL
+    else:
+        params = dict(filters, vector=await query_vector(query, filters))
+        sql = _VECTOR
+    with db_latency.labels(branch).time():
+        async with engine.connect() as conn:
+            rows = (await conn.execute(sql, params)).mappings()
+            return [Source.model_validate(row) for row in rows]
+
+
+async def search(
+    query: str,
+    *,
+    category: str,
+    year: int | None = None,
+    region: str | None = None,
+    document_id: str | None = None,
+    curated_only: bool = False,
+    kind: Kind | None = None,
+    mode: Mode = "hybrid",
+    k: int = 5,
+) -> list[Source]:
+    if not 1 <= k <= 50 or mode not in ("lexical", "vector", "hybrid"):
+        raise ValueError("Invalid retrieval mode or depth")
+    safe = mask(query).replace("‑", "-").replace("‐", "-")
+    if not safe:
+        return []
+    async with engine.connect() as conn:
+        revision = await conn.scalar(text("SELECT revision FROM kb_status"))
+    if not revision:
+        return []
+    filters = {
+        "revision": revision,
+        "space": cloud.embedding_space(),
+        "category": category,
+        "document": document_id or "",
+        "kind": kind or "",
+        "curated": curated_only,
+        "region": region or "",
+        "specified": year is not None,
+        "year": year if year is not None else date.today().year,
+        "depth": max(k * 3, 20),
+    }
+    if mode != "hybrid":
+        return fuse(await _rank(mode, safe, filters), k=k)
+    async with asyncio.TaskGroup() as group:
+        lexical = group.create_task(_rank("lexical", safe, filters))
+        vector = group.create_task(_rank("vector", safe, filters))
+    return fuse(lexical.result(), vector.result(), k=k)

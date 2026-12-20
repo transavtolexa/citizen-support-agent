@@ -38,6 +38,7 @@ class CloudError(RuntimeError):
 
 @dataclass
 class Usage:
+    metered_calls: int = 0
     llm_calls: int = 0
     embedding_calls: int = 0
     input_tokens: int = 0
@@ -209,6 +210,7 @@ async def generate[T: BaseModel](
             temperature=0,
         )
         if response.usage:
+            _track("metered_calls", 1)
             _track("input_tokens", response.usage.prompt_tokens)
             _track("output_tokens", response.usage.completion_tokens)
         choice = response.choices[0]
@@ -247,6 +249,7 @@ async def embed(inputs: list[str]) -> list[list[float]]:
             input=inputs, model=settings.embedding_model, encoding_format="float"
         )
         if result.usage:
+            _track("metered_calls", 1)
             _track("embedding_tokens", result.usage.prompt_tokens)
         rows = sorted(result.data, key=lambda row: row.index)
         if [row.index for row in rows] != list(range(len(inputs))):

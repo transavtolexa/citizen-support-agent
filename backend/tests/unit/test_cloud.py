@@ -61,7 +61,12 @@ async def test_batch_index_order_is_checked_and_usage_scoped(apis):
     )
     with cloud.measure_usage() as usage:
         a, b = await cloud.embed(["one", "two"])
-    assert a[0] == 1 and b[0] == 2 and usage.embedding_calls == 1 and usage.embedding_tokens == 5
+    assert (
+        a[0] == 1
+        and b[0] == 2
+        and usage.embedding_calls == usage.metered_calls == 1
+        and usage.embedding_tokens == 5
+    )
     for invalid in [
         [row(1), row(1)],
         [row(1)],
@@ -70,7 +75,7 @@ async def test_batch_index_order_is_checked_and_usage_scoped(apis):
         embedding.return_value.data = invalid
         with pytest.raises(cloud.CloudError):
             await cloud.embed(["one", "two"])
-    assert usage.embedding_calls == 1
+    assert usage.embedding_calls == usage.metered_calls == 1
 
 
 async def test_llm_schema_usage_and_redacted_failures(apis):
@@ -82,7 +87,11 @@ async def test_llm_schema_usage_and_redacted_failures(apis):
     )
     with cloud.measure_usage() as usage:
         parsed = await cloud.generate("instruction", "question", Example)
-        assert usage.llm_calls == 1 and usage.input_tokens == 10 and usage.output_tokens == 3
+        assert (
+            usage.llm_calls == usage.metered_calls == 1
+            and usage.input_tokens == 10
+            and usage.output_tokens == 3
+        )
     assert parsed.ok
     assert (
         chat.call_args.kwargs["response_format"]["json_schema"]["schema"]
