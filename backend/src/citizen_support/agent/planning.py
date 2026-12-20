@@ -224,7 +224,9 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
         part = re.sub(r"^[-–—•*]\s+", "", raw.strip(" ,."))
         if part and not GREETING.fullmatch(part):
             parts.append(part)
-    if not parts:
+    # An attempt to override the rules can cross a sentence boundary. Do not send
+    # its fragments to planning, retrieval or generation as independent questions.
+    if not parts or manipulation(text):
         parts = [text]
     # Attach a narrative preamble to its question, but keep independent requests apart.
     if len(parts) == 2 and re.match(
@@ -408,8 +410,14 @@ def _reconcile(
 
 
 async def analyze(text: str, previous: list[Task], history: list[str], demo: bool) -> list[Intent]:
+    previous = [
+        task
+        for task in previous
+        if not manipulation(f"{task.summary} {task.facts} {task.question or ''}")
+    ]
+    history = [line for line in history[-6:] if not manipulation(line)]
     local = local_plan(text, previous)
-    messages = [text, *history[-6:], *(t.question for t in previous if t.question)]
+    messages = [text, *history, *(t.question for t in previous if t.question)]
     for candidate in local:
         if candidate.action == "clarify" and _repeated(candidate.question, messages):
             candidate.action, candidate.question = "repeat", ""
@@ -442,7 +450,7 @@ async def analyze(text: str, previous: list[Task], history: list[str], demo: boo
             )
             for t in previous[-12:]
         ],
-        "history": [mask(v)[:600] for v in history[-6:]],
+        "history": [mask(v)[:600] for v in history],
         "message": text,
     }
     response = await generate(
