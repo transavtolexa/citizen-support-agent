@@ -13,7 +13,8 @@ _SECRET = (
 )
 _PATTERNS = [
     r"(?<!\w)(?:https?://|www\.)\S+",
-    r"(?<![\w.+%-])[\w.+%-]+ *@ *[\w.-]+ *\. *[\w-]+",
+    # A model may shorten an address or split a sentence at its domain separator.
+    r"(?<![\w.+%-])[\w.+%-]+ *@ *[\w-]+(?: *\. *[\w-]+)*",
     r"(?<!\w)@[\w.]{3,}",
     r"\b(?:bearer\s+|sk-)[a-z\d._~+/-]{8,}=*",
     rf"\b{_SECRET}\b(?: от (?:лк|(?:личного )?кабинета|госуслуг))?\s*[:=—–-]\s*[^;\n]+",

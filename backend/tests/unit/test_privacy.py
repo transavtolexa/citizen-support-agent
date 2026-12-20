@@ -28,6 +28,7 @@ from citizen_support.core.privacy import REDACTED, manipulation, mask
         "Я. Я. Тестов",
         "тестов тест тестович",
         "почта dummy.test @ example . invalid",
+        "почта dummy @ example",
         "ИНН 12\u00ad34_56\u206378‑90‑12",
         "карта 1234",
         "код из SMS: 4 3 2 1",
