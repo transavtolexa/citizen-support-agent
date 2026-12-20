@@ -1,0 +1,175 @@
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import RowMapping
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from citizen_support.agent.planning import local_plan
+from citizen_support.agent.policy import DIRECT, FOLLOWUP, GREETING, REASONS, RISK, escalate
+from citizen_support.agent.workflow import SUPPORT, assemble
+from citizen_support.conversations.store import (
+    append_message,
+    event,
+    handoff,
+    invalidate,
+    lock_chat,
+    tasks_for,
+)
+from citizen_support.core.config import settings
+from citizen_support.core.privacy import REDACTED, mask
+from citizen_support.database.queries import run, scalar
+
+
+async def enqueue(db: AsyncConnection, cid: int, mid: int, urgent: bool = False) -> bool:
+    # Serialize the short admission check across API replicas. No worker holds this lock.
+    await run(db, "SELECT pg_advisory_xact_lock(42151)")
+    if await scalar(db, "SELECT count(*) FROM jobs") >= settings.max_pending:
+        if urgent:
+            return False
+        raise HTTPException(
+            429, "Очередь заполнена. Повторите отправку позже или позовите оператора."
+        )
+    await run(
+        db,
+        """WITH started AS (
+        UPDATE conversations SET generation=generation+1,stage='analyzing' WHERE id=:cid
+        RETURNING id,generation)
+        INSERT INTO jobs(conversation_id,generation,message_id,trace_id)
+        SELECT id,generation,:mid,:trace FROM started""",
+        cid=cid,
+        mid=mid,
+        trace=uuid4().hex,
+    )
+    await run(
+        db,
+        """UPDATE appeals SET status='PROCESSING' WHERE id=
+        (SELECT appeal_id FROM conversations WHERE id=:cid) AND status<>'WAITING_FOR_OPERATOR'""",
+        cid=cid,
+    )
+    await event(db, cid, "agent.analyzing")
+    return True
+
+
+async def _appeal(db: AsyncConnection, chat: RowMapping, body: str, direct: bool) -> int:
+    if chat.appeal_id and (
+        chat.appeal_status not in ("RESOLVED_BY_AGENT", "CANCELLED")
+        or direct
+        or FOLLOWUP.match(body)
+    ):
+        return int(chat.appeal_id)
+    aid = int(
+        await scalar(
+            db,
+            """INSERT INTO appeals(conversation_id,summary,status)
+        VALUES(:cid,:summary,'RECEIVED') RETURNING id""",
+            cid=chat.id,
+            summary=body[:240],
+        )
+    )
+    await run(db, "UPDATE conversations SET appeal_id=:aid WHERE id=:cid", aid=aid, cid=chat.id)
+    return aid
+
+
+async def receive(
+    db: AsyncConnection, cid: int, owner: str, raw: str, *, button: bool = False
+) -> None:
+    body = mask(raw)
+    if not body:
+        raise HTTPException(422, "Введите текст сообщения.")
+    chat = await lock_chat(db, cid, owner)
+    if chat.status == "closed":
+        raise HTTPException(409, "Диалог завершён.")
+    if button and chat.status in ("waiting", "active"):
+        return
+    if chat.status == "active":
+        await append_message(db, cid, "citizen", body)
+        if REDACTED in body:
+            await append_message(db, cid, "system", "Чувствительные сведения скрыты.")
+        await event(db, cid, "message.accepted")
+        return
+    direct = button or bool(DIRECT.search(body))
+    risk = bool(RISK.search(body))
+    if chat.stage:
+        if not (direct or risk or chat.stage == "failed"):
+            raise HTTPException(409, "Дождитесь ответа или остановите подготовку.")
+        await invalidate(db, cid)
+    if chat.last_message is None:
+        await run(
+            db, "UPDATE conversations SET title=:title WHERE id=:cid", title=body[:55], cid=cid
+        )
+    if GREETING.fullmatch(body) and not direct:
+        await append_message(db, cid, "citizen", body)
+        await append_message(db, cid, "agent", "Здравствуйте! Чем помочь по вопросам ФНС?")
+        await event(db, cid, "message.completed")
+        return
+    aid = await _appeal(db, chat, body, direct)
+    mid = await append_message(db, cid, "citizen", body)
+    if REDACTED in body:
+        await append_message(
+            db, cid, "system", "В сообщении обнаружены и скрыты чувствительные сведения."
+        )
+    await event(db, cid, "message.accepted")
+    previous = await tasks_for(db, aid)
+    plan = local_plan(body, previous)
+    initial = assemble(plan, previous, mid)
+    required = [t for t in initial if mid in t.message_ids and t.requires_human]
+    if direct and not risk and previous:
+        required = [
+            escalate(t.model_copy(deep=True), REASONS["operator"])
+            for t in previous
+            if not t.requires_human
+        ]
+        for task in required:
+            task.message_ids.append(mid)
+    if required:
+        await handoff(db, cid, aid, required, mid)
+    if risk:
+        await append_message(db, cid, "agent", REASONS["incident"], sources=[SUPPORT])
+        await event(db, cid, "message.completed")
+    if direct or (risk and len(plan) == 1):
+        return
+    if not await enqueue(db, cid, mid, bool(required)):
+        await append_message(
+            db, cid, "system", "Автоматическая обработка занята. Специалист увидит все вопросы."
+        )
+        await event(db, cid, "message.failed")
+
+
+async def control(db: AsyncConnection, cid: int, owner: str, action: str) -> None:
+    chat = await lock_chat(db, cid, owner)
+    if chat.status == "closed":
+        return
+    if action == "retry":
+        if chat.stage != "failed" or chat.status == "active":
+            raise HTTPException(409, "Нет сообщения для повтора.")
+        mid = await scalar(
+            db,
+            "SELECT max(id) FROM messages WHERE conversation_id=:cid AND role='citizen'",
+            cid=cid,
+        )
+        await enqueue(db, cid, mid)
+        return
+    if action == "cancel":
+        if not chat.stage:
+            return
+        await invalidate(db, cid)
+        if chat.status != "waiting":
+            await run(
+                db,
+                "UPDATE appeals SET status=:status WHERE id=:aid",
+                aid=chat.appeal_id,
+                status="AWAITING_CLARIFICATION" if chat.status == "question" else "CANCELLED",
+            )
+        await append_message(db, cid, "system", "Подготовка ответа остановлена.")
+        await event(db, cid, "message.cancelled")
+        return
+    await invalidate(db, cid)
+    await run(db, "UPDATE conversations SET status='closed' WHERE id=:cid", cid=cid)
+    await run(
+        db,
+        """UPDATE appeals SET status='CANCELLED' WHERE id=:aid
+        AND status NOT IN ('RESOLVED_BY_AGENT','RESOLVED_BY_OPERATOR')""",
+        aid=chat.appeal_id,
+    )
+    await append_message(db, cid, "system", "Диалог завершён.")
+    await event(db, cid, "conversation.closed")

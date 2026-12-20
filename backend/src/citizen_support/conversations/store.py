@@ -1,0 +1,172 @@
+import json
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import RowMapping
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from citizen_support.core.schemas import PRIORITIES, Source, Task
+from citizen_support.database.queries import one, rows, run, scalar
+
+
+async def lock_chat(db: AsyncConnection, cid: int, owner: str | None = None) -> RowMapping:
+    chat = await one(
+        db,
+        """SELECT c.*, a.status appeal_status, a.assigned
+        FROM conversations c LEFT JOIN appeals a ON a.id=c.appeal_id
+        WHERE c.id=:cid FOR UPDATE OF c""",
+        cid=cid,
+    )
+    if not chat or owner is not None and chat.owner != owner:
+        raise HTTPException(404, "Диалог не найден.")
+    return chat
+
+
+async def event(db: AsyncConnection, cid: int, kind: str) -> None:
+    row = await one(
+        db,
+        """WITH ev AS (
+        INSERT INTO events (conversation_id,appeal_id,kind)
+        SELECT id,appeal_id,:kind FROM conversations WHERE id=:cid RETURNING id,appeal_id)
+        SELECT ev.*, c.owner FROM ev JOIN conversations c ON c.id=:cid""",
+        cid=cid,
+        kind=kind,
+    )
+    assert row
+    data = json.dumps(dict(row) | {"type": kind, "conversation_id": cid})
+    await run(db, "SELECT pg_notify('citizen_events', :data)", data=data)
+
+
+async def append_message(
+    db: AsyncConnection,
+    cid: int,
+    role: str,
+    body: str,
+    *,
+    author: str | None = None,
+    sources: list[Source] | None = None,
+    choices: list[str] | None = None,
+) -> int:
+    mid = int(
+        await scalar(
+            db,
+            """INSERT INTO messages
+        (conversation_id,appeal_id,role,text,author,sources,choices)
+        SELECT id,appeal_id,:role,:body,:author,CAST(:sources AS jsonb),CAST(:choices AS jsonb)
+        FROM conversations WHERE id=:cid RETURNING id""",
+            cid=cid,
+            role=role,
+            body=body,
+            author=author,
+            sources=json.dumps([s.model_dump() for s in sources or []]),
+            choices=json.dumps(choices or []),
+        )
+    )
+    await run(
+        db,
+        """UPDATE conversations SET updated_at=clock_timestamp(),last_message=:mid,
+            unread=:unread WHERE id=:cid""",
+        mid=mid,
+        unread=role != "citizen",
+        cid=cid,
+    )
+    return mid
+
+
+async def history(
+    db: AsyncConnection, cid: int, before: int | None, limit: int
+) -> tuple[list[RowMapping], bool]:
+    result = await rows(
+        db,
+        """SELECT * FROM messages WHERE conversation_id=:cid
+        AND id<:before ORDER BY id DESC LIMIT :limit""",
+        cid=cid,
+        before=before or 2**63 - 1,
+        limit=limit + 1,
+    )
+    return result[:limit][::-1], len(result) > limit
+
+
+async def invalidate(db: AsyncConnection, cid: int) -> None:
+    await run(
+        db, "UPDATE conversations SET generation=generation+1,stage=NULL WHERE id=:cid", cid=cid
+    )
+    await run(db, "DELETE FROM jobs WHERE conversation_id=:cid", cid=cid)
+
+
+async def tasks_for(db: AsyncConnection, aid: int, *, before: int | None = None) -> list[Task]:
+    if before is None:
+        raw = await rows(
+            db, "SELECT analysis FROM tasks WHERE appeal_id=:aid ORDER BY task_id", aid=aid
+        )
+    else:
+        raw = await rows(
+            db,
+            """SELECT DISTINCT ON (task_id) agent_result AS analysis FROM revisions
+            WHERE appeal_id=:aid AND message_id<:before AND agent_result IS NOT NULL
+            ORDER BY task_id,id DESC""",
+            aid=aid,
+            before=before,
+        )
+    return [Task.model_validate(r.analysis) for r in raw]
+
+
+async def save_tasks(db: AsyncConnection, aid: int, tasks: list[Task], mid: int) -> None:
+    if not tasks:
+        return
+    for task in tasks:
+        data = {"aid": aid, "tid": task.task_id, "value": task.model_dump_json(), "mid": mid}
+        await run(
+            db,
+            """WITH changed AS (
+           INSERT INTO tasks(appeal_id,task_id,analysis) VALUES (:aid,:tid,CAST(:value AS jsonb))
+           ON CONFLICT(appeal_id,task_id) DO UPDATE SET analysis=excluded.analysis
+           WHERE tasks.analysis IS DISTINCT FROM excluded.analysis RETURNING *)
+           INSERT INTO revisions(appeal_id,task_id,message_id,agent_result)
+           SELECT appeal_id,task_id,:mid,analysis FROM changed""",
+            **data,
+        )
+    await summarize(db, aid)
+
+
+async def summarize(db: AsyncConnection, aid: int) -> None:
+    items = await rows(
+        db,
+        "SELECT analysis || corrections AS data FROM tasks WHERE appeal_id=:aid ORDER BY task_id",
+        aid=aid,
+    )
+    if not items:
+        return
+    top: dict[str, Any] = max(
+        (row.data for row in items), key=lambda d: PRIORITIES.index(d["priority"])
+    )
+    await run(
+        db,
+        """UPDATE appeals SET priority=:priority,priority_reason=:reason,
+             requires_human=requires_human OR :human WHERE id=:aid""",
+        aid=aid,
+        priority=top["priority"],
+        reason=top["priority_reason"],
+        human=any(row.data["requires_human"] for row in items),
+    )
+
+
+async def handoff(db: AsyncConnection, cid: int, aid: int, decisions: list[Task], mid: int) -> None:
+    await save_tasks(db, aid, decisions, mid)
+    fresh = await scalar(
+        db,
+        """UPDATE appeals SET status='WAITING_FOR_OPERATOR',requires_human=true,
+        queued_at=clock_timestamp() WHERE id=:aid AND status NOT IN ('WAITING_FOR_OPERATOR','IN_PROGRESS')
+        RETURNING id""",
+        aid=aid,
+    )
+    if fresh:
+        await run(db, "UPDATE conversations SET status='waiting' WHERE id=:cid", cid=cid)
+        reason = next((x.escalation_reason for x in decisions if x.requires_human), None)
+        await append_message(
+            db,
+            cid,
+            "system",
+            f"{reason or 'Нужна помощь специалиста.'} Обращение № {aid} в учебном сервисе ожидает оператора.",
+        )
+    await event(db, cid, "operator.requested" if fresh else "appeal.updated")
