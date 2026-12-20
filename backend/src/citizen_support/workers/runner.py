@@ -20,7 +20,7 @@ from citizen_support.conversations.store import (
     tasks_for,
 )
 from citizen_support.core.config import settings
-from citizen_support.core.logging import configure
+from citizen_support.core.logging import configure, job_context
 from citizen_support.core.schemas import Task
 from citizen_support.database.db import engine
 from citizen_support.database.queries import one, rows, run, scalar
@@ -156,16 +156,23 @@ async def execute(job: RowMapping) -> None:
     started = time.monotonic()
     waiting.observe(float(job.wait))
     outcome = "completed"
-    with structlog.contextvars.bound_contextvars(trace_id=job.trace_id, job=job.id):
+    with (
+        tracer.start_as_current_span(
+            "agent.process",
+            context=job_context(job.trace_id),
+            record_exception=False,
+            set_status_on_exception=False,
+        ) as span,
+        structlog.contextvars.bound_contextvars(
+            trace_id=trace.format_trace_id(span.get_span_context().trace_id), job=job.id
+        ),
+    ):
         try:
             try:
                 if job.attempt > 3:
                     raise TimeoutError
-                with tracer.start_as_current_span(
-                    "agent.process", record_exception=False, set_status_on_exception=False
-                ):
-                    async with asyncio.timeout(settings.job_timeout):
-                        await process(job)
+                async with asyncio.timeout(settings.job_timeout):
+                    await process(job)
             except Superseded:
                 raise
             except Exception as error:

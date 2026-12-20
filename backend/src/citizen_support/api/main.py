@@ -57,31 +57,35 @@ async def observe(
         return JSONResponse({"detail": "Недопустимый источник запроса."}, 403)
     started = time.monotonic()
     request_id = uuid4().hex
-    with structlog.contextvars.bound_contextvars(request_id=request_id):
-        with tracer.start_as_current_span(
+    with (
+        tracer.start_as_current_span(
             "http.request", record_exception=False, set_status_on_exception=False
-        ) as span:
-            try:
-                response = await call_next(request)
-            except Exception as exc:
-                log.error("request_failed", kind=type(exc).__name__)
-                return JSONResponse(
-                    {"detail": "Сервис временно недоступен. Повторите попытку."}, 503
-                )
-            duration = time.monotonic() - started
-            route = getattr(request.scope.get("route"), "path", "unknown")
-            span.update_name(route)
-            latency.labels(route, response.status_code).observe(duration)
-            if request.method != "GET" or response.status_code >= 400:
-                log.info(
-                    "request",
-                    route=route,
-                    status=response.status_code,
-                    elapsed_ms=round(duration * 1000),
-                )
-            response.headers["X-Request-ID"] = request_id
-            response.headers["Cache-Control"] = "no-store"
-            return response
+        ) as span,
+        structlog.contextvars.bound_contextvars(
+            request_id=request_id,
+            trace_id=trace.format_trace_id(span.get_span_context().trace_id),
+            span_id=trace.format_span_id(span.get_span_context().span_id),
+        ),
+    ):
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            log.error("request_failed", kind=type(exc).__name__)
+            return JSONResponse({"detail": "Сервис временно недоступен. Повторите попытку."}, 503)
+        duration = time.monotonic() - started
+        route = getattr(request.scope.get("route"), "path", "unknown")
+        span.update_name(route)
+        latency.labels(route, response.status_code).observe(duration)
+        if request.method != "GET" or response.status_code >= 400:
+            log.info(
+                "request",
+                route=route,
+                status=response.status_code,
+                elapsed_ms=round(duration * 1000),
+            )
+        response.headers["X-Request-ID"] = request_id
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
 
 @app.get("/health", include_in_schema=False)

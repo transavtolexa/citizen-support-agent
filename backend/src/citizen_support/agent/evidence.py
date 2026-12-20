@@ -3,10 +3,13 @@
 import json
 import re
 
+from opentelemetry import trace
 from pydantic import BaseModel, ConfigDict
 
 from citizen_support.core.privacy import REDACTED, manipulation, mask
 from citizen_support.core.schemas import Draft, Source, Task
+
+tracer = trace.get_tracer(__name__)
 
 
 class Claim(BaseModel):
@@ -120,9 +123,12 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
         }
         for task, sources in pairs
     ]
-    response = await generate(
-        _INSTRUCTION + _BATCH_RULES, json.dumps(evidence, ensure_ascii=False), Proposals
-    )
+    with tracer.start_as_current_span(
+        "agent.generation", record_exception=False, set_status_on_exception=False
+    ):
+        response = await generate(
+            _INSTRUCTION + _BATCH_RULES, json.dumps(evidence, ensure_ascii=False), Proposals
+        )
     proposed = {a.task_id: a for a in response.answers}
     expected = {task.task_id for task, _ in pairs}
     if set(proposed) != expected or len(response.answers) != len(expected):
@@ -147,9 +153,12 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
         else:
             checks.append(item | {"claims": [c.model_dump() for c in proposal.claims]})
     if checks:
-        checked = await generate(
-            _VERIFICATION + _BATCH_RULES, json.dumps(checks, ensure_ascii=False), Verdicts
-        )
+        with tracer.start_as_current_span(
+            "agent.verification", record_exception=False, set_status_on_exception=False
+        ):
+            checked = await generate(
+                _VERIFICATION + _BATCH_RULES, json.dumps(checks, ensure_ascii=False), Verdicts
+            )
         decisions = {v.task_id: v for v in checked.answers}
         if set(decisions) != expected - result.keys() or len(checked.answers) != len(checks):
             raise ValueError("Unexpected task IDs in verification")

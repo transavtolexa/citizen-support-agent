@@ -2,12 +2,17 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable
 
+from opentelemetry import trace
+
 from citizen_support.agent.evidence import ground_batch
 from citizen_support.agent.planning import analyze
 from citizen_support.agent.policy import DOCUMENTS, Intent, escalate, make_task
 from citizen_support.core.config import settings
 from citizen_support.core.privacy import mask
 from citizen_support.core.schemas import Draft, Source, Task
+
+tracer = trace.get_tracer(__name__)
+
 
 type Progress = Callable[[str, list[Task]], Awaitable[None]]
 
@@ -74,14 +79,17 @@ async def retrieve(task: Task, demo: bool) -> list[Source]:
             return []
         if task.subcategory == "EDUCATION" and re.search("брат|сестр|супруг", task.summary, re.I):
             return []
-    return await search(
-        task.facts,
-        category=task.category,
-        year=task.year,
-        region=task.region,
-        document_id=doc if demo else None,
-        curated_only=demo,
-    )
+    with tracer.start_as_current_span(
+        "agent.retrieval", record_exception=False, set_status_on_exception=False
+    ):
+        return await search(
+            task.facts,
+            category=task.category,
+            year=task.year,
+            region=task.region,
+            document_id=doc if demo else None,
+            curated_only=demo,
+        )
 
 
 # Only an exact, context-free FAQ match may reuse the reviewed wording in live mode.
@@ -104,7 +112,10 @@ async def respond(
     message_id: int | None = None,
 ) -> list[Task]:
     demo = not settings.llm_api_key
-    intents = await analyze(mask(text), previous, history, demo)
+    with tracer.start_as_current_span(
+        "agent.analysis", record_exception=False, set_status_on_exception=False
+    ):
+        intents = await analyze(mask(text), previous, history, demo)
     tasks = assemble(intents, previous, message_id)
     unchanged = {id(t) for t in previous}
     current = [t for t in tasks if id(t) not in unchanged]

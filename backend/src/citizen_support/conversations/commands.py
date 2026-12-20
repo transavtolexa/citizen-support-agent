@@ -1,5 +1,3 @@
-from uuid import uuid4
-
 from fastapi import HTTPException
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -17,6 +15,7 @@ from citizen_support.conversations.store import (
     tasks_for,
 )
 from citizen_support.core.config import settings
+from citizen_support.core.logging import job_parent
 from citizen_support.core.privacy import REDACTED, mask
 from citizen_support.database.queries import run, scalar
 
@@ -39,7 +38,7 @@ async def enqueue(db: AsyncConnection, cid: int, mid: int, urgent: bool = False)
         SELECT id,generation,:mid,:trace FROM started""",
         cid=cid,
         mid=mid,
-        trace=uuid4().hex,
+        trace=job_parent(),
     )
     await run(
         db,
