@@ -51,7 +51,9 @@ _INSTRUCTION = """Напиши краткий ответ гражданину н
 должны быть именно в указанном абзаце. Не повторяй в ответе год из вопроса и номер формы,
 если в абзаце их нет. Для общей нормы достаточно назвать действие и существенные условия.
 Не меняй ограничения «до», «включительно», «не менее», «могут». Сохраняй точную формулировку границы.
-Не превращай разрешение в обязанность. Условия разных объектов из одного перечня нельзя смешивать.
+Не превращай разрешение в обязанность. Для необязательного приложения напиши «можно приложить»
+отдельно от способа подачи. Сохрани условия получения доступа и альтернативные документы.
+Условия разных объектов из одного перечня нельзя смешивать. Не повторяй вывод вторым тезисом.
 Не заменяй общий критерий на частное правило по итогам года. Не додумывай даты начала и окончания.
 Не добавляй примеры, лишние категории получателей и оговорки о других случаях.
 Употребляй «декларация» без номера, если в абзаце есть только это слово.
@@ -70,6 +72,8 @@ _VERIFICATION = """Проверь каждый пункт ответа неза�
 без домыслов, запроса персональных данных или обещаний. Применимость процедуры, периода,
 типа плательщика и региона оцени в applicable, полноту ответа на вопрос в complete, противоречия
 в conflict. Оцени полноту относительно вопроса, без требования перечислить посторонние нормы.
+Если просят условие именно к организации, проверь все требования к ней. Не требуй перечисления
+условий для клиента или документов на вычет, когда их не спрашивали.
 Проверяй тезис по его дословной цитате quote с учётом всех оговорок в paragraphs этого источника.
 Если изменена численная граница, включительность, отрицание или условие, отметь тезис false.
 Не смешивай годы расходов и подачи, сроки регистрации и рассмотрения. Сопоставь только
@@ -94,7 +98,67 @@ _TYPOGRAPHY = str.maketrans(
 _QUOTE_ERROR = "Цитата не найдена в указанном фрагменте."
 _NUMBER_ERROR = "Числа в ответе не подтверждены указанным фрагментом."
 _BOUND_ERROR = "Сохраните точную возрастную границу из цитаты, включая предлог."
-_OPTION_ERROR = "Не превращайте возможность приложить документ в обязанность."
+_OPTION_ERROR = "Сохраните отдельное указание «можно приложить» или опустите необязательные копии."
+_ACCESS_ERROR = "Сохраните условие личного получения реквизитов у оператора ЕСИА."
+_AUTHORITY_ERROR = "Сохраните возрастное ограничение и альтернативный документ о полномочиях."
+_EXCLUSIVE_ERROR = "Сохраните условие об оплате исключительно медицинских услуг."
+_FORMAT_ERROR = "Формат файла на сайте не подтверждает способ выдачи документа."
+_FORM_NUMBER = re.compile(r"\b3\s*[-‐‑–—]?\s*ндфл\b", re.I)
+
+
+def _generic_declaration(text: str) -> str:
+    # Keep the noun in the original grammatical case. Leave ambiguous uses for repair.
+    form = _FORM_NUMBER.pattern
+    text = re.sub(rf"(деклараци\w+)\s+(?:по форме\s+)?{form}", r"\1", text, flags=re.I)
+    text = re.sub(
+        rf"((?:подать|послать|отправить|направить)\s+){form}", r"\1декларацию", text, flags=re.I
+    )
+    return re.sub(
+        rf"^{form}(?= (?:можно|нужно|следует|необходимо) (?:направ|отправ|подать))",
+        "Декларацию",
+        text,
+        flags=re.I,
+    )
+
+
+def _lost_condition(line: str, quote: str) -> str | None:
+    if (
+        re.search(r"могут быть приложены|вправе приложить", quote, re.I)
+        and re.search(r"прилож|прикреп|с копи|представ.{0,20}копи", line, re.I)
+        and not re.search(
+            r"(?:мож(?:ет|но|ете)|могут|вправе)\s+(?:также |быть )?(?:прилож|прикреп|представ)"
+            r"|по желанию|необязательно",
+            line,
+            re.I,
+        )
+    ):
+        return _OPTION_ERROR
+    if re.search(r"есиа|госуслуг", line, re.I) and not re.search(r"есиа|госуслуг", quote, re.I):
+        return _ACCESS_ERROR
+    if (
+        re.search(r"есиа", quote, re.I)
+        and re.search(r"лично", quote, re.I)
+        and re.search(r"есиа|госуслуг", line, re.I)
+        and not re.search(r"лично\w*.{0,55}реквизит|реквизит.{0,55}лично", line, re.I)
+    ):
+        return _ACCESS_ERROR
+    if re.search(r"\b(?:pdf|docx?)\b", line, re.I):
+        return _FORMAT_ERROR
+    if re.search("исключительно медицинских услуг", quote, re.I) and not re.search(
+        r"(?:исключительно|только) медицинск", line, re.I
+    ):
+        return _EXCLUSIVE_ERROR
+    if re.search(r"не достигших 14 лет", quote, re.I) and re.search(
+        r"иного документа, подтверждающего полномочия", quote, re.I
+    ):
+        if not (
+            re.search(r"до 14 лет|не достиг\w* 14 лет", line, re.I)
+            and re.search(
+                r"свидетельств.{0,50}(?:ин\w+|друг\w+) документ.{0,30}полномоч", line, re.I
+            )
+        ):
+            return _AUTHORITY_ERROR
+    return None
 
 
 def safe_material(source: Source) -> bool:
@@ -154,12 +218,8 @@ def _check_claim(claim: Claim, source: Source | None, supported: bool) -> tuple[
         return "number_mismatch", _NUMBER_ERROR
     if _age_changed(clean, quote):
         return "bound_mismatch", _BOUND_ERROR
-    if (
-        re.search(r"могут быть приложены|вправе приложить", quote, re.I)
-        and re.search(r"прилож|прикреп|с копи|представ.{0,20}копи", clean, re.I)
-        and not re.search(r"мож(?:ет|но|ете)|могут|вправе|по желанию|необязательно", clean, re.I)
-    ):
-        return "optional_document", _OPTION_ERROR
+    if issue := _lost_condition(clean, quote):
+        return "missing_condition", issue
     return clean
 
 
@@ -312,18 +372,28 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
         # Resolve only the cited passage of this task. A literal quote still has to match.
         for claim in proposal.claims:
             if claim.source_id in groups[task_id]:
-                claim.quote = paragraphs[claim.source_id].get(claim.quote, claim.quote)
+                paragraph = paragraphs[claim.source_id].get(claim.quote)
+                if paragraph is not None:
+                    claim.quote = paragraph
+                    # Preserve a short, conditional sentence verbatim when paraphrasing
+                    # dropped an exception. It still goes through both checks in full.
+                    if (
+                        len(paragraph) <= 460
+                        and "\n" not in paragraph
+                        and _lost_condition(claim.text, paragraph)
+                        in {_AUTHORITY_ERROR, _EXCLUSIVE_ERROR, _OPTION_ERROR}
+                    ):
+                        claim.text = paragraph
                 # The procedure can be supported without copying an uncited form number
                 # from the question. The verifier sees the same wording as the citizen.
                 source = groups[task_id][claim.source_id]
                 if (
                     source.document_id in {"ndfl", "declaration", "declaration_online"}
-                    and re.search(r"декларац", claim.quote, re.I)
-                    and not re.search(r"3.ндфл", claim.quote, re.I)
+                    and re.search(r"декларац|по почте с описью вложения", claim.quote, re.I)
+                    and not _FORM_NUMBER.search(claim.quote)
                 ):
-                    claim.text = re.sub(
-                        r"(деклараци\w+)\s+3[-‐‑ ]НДФЛ\b", r"\1", claim.text, flags=re.I
-                    )
+                    # Preserve all substantive numeric constraints for the strict check below.
+                    claim.text = _generic_declaration(claim.text)
         provisional = validate(
             proposal,
             Verdict(
@@ -341,6 +411,10 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
                 _NUMBER_ERROR,
                 _BOUND_ERROR,
                 _OPTION_ERROR,
+                _ACCESS_ERROR,
+                _AUTHORITY_ERROR,
+                _EXCLUSIVE_ERROR,
+                _FORMAT_ERROR,
             ):
                 repairs[task_id] = item | {"problem": provisional.reason}
             return

@@ -9,6 +9,7 @@ from citizen_support.agent.evidence import (
     Proposals,
     Verdict,
     Verdicts,
+    _generic_declaration,
     ground_batch,
     validate,
 )
@@ -237,6 +238,37 @@ async def test_valid_quote_still_requires_verifier_approval(monkeypatch):
             "Отправьте заявление, приложив заверенные копии.",
             "Вы можете приложить заверенные копии.",
         ),
+        (
+            "К заявлению могут быть приложены заверенные копии документов.",
+            "Можно направить заявление, приложив заверенные копии.",
+            "Заявление можно направить письмом. К нему можно приложить заверенные копии.",
+        ),
+        (
+            "Через ЕСИА, если лично получали реквизиты у оператора ЕСИА.",
+            "Войдите через Госуслуги при наличии реквизитов.",
+            "Через Госуслуги можно войти, если лично получили реквизиты у оператора ЕСИА.",
+        ),
+        (
+            "Войти можно одним из трёх способов.",
+            "Войти можно через Госуслуги.",
+            "Можно выбрать один из трёх способов входа.",
+        ),
+        (
+            "Справка об уплате страховых взносов. PDF (112 КБ)",
+            "Страховщик выдаёт справку в формате PDF.",
+            "Справка об уплате страховых взносов.",
+        ),
+        (
+            "Договор предусматривает оплату исключительно медицинских услуг.",
+            "Договор предусматривает оплату медицинских услуг.",
+            "Договор предусматривает оплату только медицинских услуг.",
+        ),
+        (
+            "Для лиц, не достигших 14 лет, при наличии свидетельства о рождении "
+            "(иного документа, подтверждающего полномочия).",
+            "Представитель ребёнка предъявляет свидетельство о рождении.",
+            "Для ребёнка до 14 лет понадобится свидетельство о рождении или иной документ о полномочиях.",
+        ),
     ],
 )
 def test_modal_and_age_limits_survive_even_a_false_positive_verdict(
@@ -249,6 +281,19 @@ def test_modal_and_age_limits_survive_even_a_false_positive_verdict(
     assert validate(proposal, verdict, [source]).status == "UNAVAILABLE"
     claim.text = supported
     assert validate(proposal, verdict, [source]).status == "READY"
+
+
+def test_generic_filing_procedure_keeps_deadlines_and_other_form_numbers():
+    assert (
+        _generic_declaration("Можно направить 3‑НДФЛ за 5 дней.")
+        == "Можно направить декларацию за 5 дней."
+    )
+    assert _generic_declaration("Подача декларации по форме 3-НДФЛ.") == "Подача декларации."
+    assert (
+        _generic_declaration("3-НДФЛ нужно отправить по почте.")
+        == "Декларацию нужно отправить по почте."
+    )
+    assert _generic_declaration("Отправить 6-НДФЛ.") == "Отправить 6-НДФЛ."
 
 
 async def test_filter_injected_material_and_private_data_then_reject_conflict(monkeypatch):
@@ -328,3 +373,26 @@ def test_conflicting_quantities_override_model_approval():
         ).status
         == "READY"
     )
+
+
+@pytest.mark.parametrize("approved", [True, False])
+async def test_restored_conditions_are_verified_before_publication(monkeypatch, approved):
+    task = make_task(local_plan("Как направить заявление?", [])[0], 1)
+    original = "К заявлению могут быть приложены заверенные копии документов."
+    source = SOURCE.model_copy(update={"excerpt": original})
+
+    async def generate(system, prompt, schema):
+        if schema is Proposals:
+            fields = {
+                "claims": [{"text": "Приложите заверенные копии.", "source_id": "1", "quote": "p1"}]
+            }
+        else:
+            assert json.loads(prompt)[0]["claims"][0]["text"] == original
+            fields = {"supported": [approved], "applicable": True}
+        return schema.model_validate(
+            {"answers": [dict(fields, task_id=1, complete=True, conflict=False)]}
+        )
+
+    monkeypatch.setattr(cloud, "generate", generate)
+    draft = (await ground_batch([(task, [source])]))[1]
+    assert draft.text == (original if approved else None)
