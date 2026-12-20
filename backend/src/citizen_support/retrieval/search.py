@@ -15,6 +15,7 @@ from citizen_support.core.privacy import REDACTED, mask
 from citizen_support.core.schemas import Source
 from citizen_support.database.db import engine
 from citizen_support.integrations import cloud
+from citizen_support.retrieval.index import IndexUnavailable, active_revision
 from citizen_support.retrieval.ingest import digest
 
 type Mode = Literal["lexical", "vector", "hybrid"]
@@ -27,7 +28,7 @@ _IDENTIFIER = re.compile(
 )
 
 _FILTERS = """
-    d.active AND EXISTS (SELECT 1 FROM kb_status WHERE revision=:revision)
+    d.active AND EXISTS (SELECT 1 FROM kb_status WHERE revision=:revision AND space=:space)
     AND d.metadata->>'category'=:category
     AND d.metadata->>'audience'='individual'
     AND (:kind = '' OR d.metadata->>'kind'=:kind)
@@ -137,13 +138,11 @@ async def search(
     safe = mask(query).replace("‑", "-").replace("‐", "-")
     if not safe:
         return []
-    async with engine.connect() as conn:
-        revision = await conn.scalar(text("SELECT revision FROM kb_status"))
-    if not revision:
-        return []
+    space = cloud.embedding_space()
+    revision = await active_revision(space)
     filters = {
         "revision": revision,
-        "space": cloud.embedding_space(),
+        "space": space,
         "category": category,
         "document": document_id or "",
         "kind": kind or "",
@@ -154,8 +153,13 @@ async def search(
         "depth": max(k * 3, 20),
     }
     if mode != "hybrid":
-        return fuse(await _rank(mode, safe, filters), k=k)
-    async with asyncio.TaskGroup() as group:
-        lexical = group.create_task(_rank("lexical", safe, filters))
-        vector = group.create_task(_rank("vector", safe, filters))
-    return fuse(lexical.result(), vector.result(), k=k)
+        ranks = [await _rank(mode, safe, filters)]
+    else:
+        async with asyncio.TaskGroup() as group:
+            lexical = group.create_task(_rank("lexical", safe, filters))
+            vector = group.create_task(_rank("vector", safe, filters))
+        ranks = [lexical.result(), vector.result()]
+    # A new index may have been published while waiting for the query embedding.
+    if revision != await active_revision(space):
+        raise IndexUnavailable("Индекс изменился во время поиска. Повторите запрос.")
+    return fuse(*ranks, k=k)

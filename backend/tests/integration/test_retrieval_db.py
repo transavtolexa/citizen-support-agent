@@ -7,11 +7,55 @@ import pytest
 from sqlalchemy import text
 
 from citizen_support.integrations import cloud
-from citizen_support.retrieval.index import build, status
+from citizen_support.retrieval.index import IndexUnavailable, build, status
 from citizen_support.retrieval.ingest import ROOT
 from citizen_support.retrieval.search import search
 
 pytestmark = pytest.mark.integration
+
+
+async def test_initial_build_and_space_change(knowledge_index, database, monkeypatch):
+    stub = AsyncMock()
+    monkeypatch.setattr(cloud, "embed", stub)
+    original_space = cloud.embedding_space()
+    async with database.begin() as conn:
+        revision = await conn.scalar(text("SELECT revision FROM kb_status"))
+        await conn.execute(text("UPDATE kb_status SET revision=NULL, space=NULL"))
+    try:
+        with pytest.raises(IndexUnavailable):
+            await search("Вопрос об ИНН", category="INN")
+    finally:
+        async with database.begin() as conn:
+            await conn.execute(
+                text("UPDATE kb_status SET revision=:revision, space=:space"),
+                {"revision": revision, "space": original_space},
+            )
+    assert (await status())["state"] == "ready"
+    monkeypatch.setattr(cloud, "embedding_space", lambda: "new-provider")
+    assert (await status())["state"] == "pending"
+    for mode in ("lexical", "hybrid", "vector"):
+        with pytest.raises(IndexUnavailable):
+            await search("Вопрос об ИНН", category="INN", mode=mode)
+    stub.assert_not_awaited()
+
+
+async def test_index_changed_while_embedding(knowledge_index, database, monkeypatch):
+    embed = cloud.embed
+
+    async def publish_during_search(batch):
+        async with database.begin() as conn:
+            await conn.execute(text("UPDATE kb_status SET revision='new-revision'"))
+        return await embed(batch)
+
+    monkeypatch.setattr(cloud, "embed", publish_during_search)
+    async with database.connect() as conn:
+        revision = await conn.scalar(text("SELECT revision FROM kb_status"))
+    try:
+        with pytest.raises(IndexUnavailable, match="изменился"):
+            await search("Вопрос об ИНН во время публикации", category="INN")
+    finally:
+        async with database.begin() as conn:
+            await conn.execute(text("UPDATE kb_status SET revision=:r"), {"r": revision})
 
 
 @pytest.mark.parametrize("mode", ["lexical", "vector", "hybrid"])
@@ -70,6 +114,7 @@ async def test_revision_and_region_boundaries(knowledge_index, tmp_path, monkeyp
             assert (await status())["state"] == "error"
             async with database.connect() as conn:
                 assert await conn.scalar(text("select revision from kb_status")) == revision
+            assert await search(query, category="INN", mode="lexical", region="Москва")
     finally:
         shutil.copyfile(original, manifest)
         await build(tmp_path, offline=True)

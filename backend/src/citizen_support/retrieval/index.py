@@ -18,9 +18,25 @@ BATCH_SIZE = 16
 LOCK_ID = 542817002
 
 
+class IndexUnavailable(RuntimeError):
+    """A temporary index condition, distinct from a successful search with no hits."""
+
+
+async def active_revision(space: str) -> str:
+    async with engine.connect() as conn:
+        revision = await conn.scalar(
+            text("SELECT revision FROM kb_status WHERE space=:space"), {"space": space}
+        )
+    if not revision:
+        raise IndexUnavailable("Индекс выбранной модели пока недоступен. Повторите запрос позже.")
+    return str(revision)
+
+
 async def status() -> dict[str, str]:
     async with engine.connect() as conn:
-        row = (await conn.execute(text("SELECT state,detail FROM kb_status"))).one()
+        row = (await conn.execute(text("SELECT state,detail,space,revision FROM kb_status"))).one()
+        if row.state == "ready" and (not row.revision or row.space != cloud.embedding_space()):
+            return {"state": "pending", "detail": "Ожидаем подготовку индекса выбранной модели"}
         return {"state": row.state, "detail": row.detail}
 
 
@@ -152,9 +168,10 @@ async def _activate(corpus: list[Prepared], space: str, inserted: int) -> None:
         )
         await conn.execute(
             text("""
-            UPDATE kb_status SET state='ready',detail=:detail,revision=:revision,updated_at=now()
+            UPDATE kb_status SET state='ready',detail=:detail,revision=:revision,space=:space,
+                updated_at=now()
         """),
-            {"detail": detail, "revision": revision},
+            {"detail": detail, "revision": revision, "space": space},
         )
     log.info("knowledge", state="ready", revision=revision, detail=detail)
 

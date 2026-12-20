@@ -15,6 +15,7 @@ from citizen_support.core.privacy import mask
 from citizen_support.core.schemas import Source
 from citizen_support.database.db import engine
 from citizen_support.integrations import cloud
+from citizen_support.retrieval.index import active_revision
 from citizen_support.retrieval.ingest import digest
 from citizen_support.retrieval.search import fuse, search
 from evaluation.metrics.scoring import ranking
@@ -77,16 +78,7 @@ async def compare(k: int = 5) -> dict[str, Any]:
     ]
     space = cloud.embedding_space()
     depth = max(20, k * 3)
-    async with engine.connect() as conn:
-        revision = await conn.scalar(text("SELECT revision FROM kb_status"))
-        if not revision or not await conn.scalar(
-            text("""
-            SELECT EXISTS (SELECT 1 FROM kb_chunk c JOIN kb_document d USING(version)
-            JOIN kb_embedding e USING(content_hash) WHERE d.active AND e.space=:space)
-        """),
-            {"space": space},
-        ):
-            raise RuntimeError("Сначала соберите индекс выбранной модели")
+    revision = await active_revision(space)
     queries = [mask(case.prompt) for case in cases]
     start = perf_counter()
     vectors = [json.dumps(v) for v in await cloud.embed(queries)]
