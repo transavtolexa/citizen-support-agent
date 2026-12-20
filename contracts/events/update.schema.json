@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Изменение диалога или карточки",
+  "type": "object",
+  "required": ["type", "conversation_id", "appeal_id"],
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "enum": ["message.accepted", "agent.analyzing", "agent.searching", "agent.verifying", "message.completed", "message.failed", "message.cancelled", "operator.requested", "operator.connected", "operator.message", "conversation.closed", "feedback.updated", "appeal.updated"]
+    },
+    "conversation_id": {"type": "integer"},
+    "appeal_id": {"type": ["integer", "null"]}
+  }
+}

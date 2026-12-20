@@ -10,11 +10,14 @@ from citizen_support.database.queries import one, rows, run, scalar
 
 
 async def lock_chat(db: AsyncConnection, cid: int, owner: str | None = None) -> RowMapping:
+    # READ COMMITTED can return stale columns from the unlocked side of a join
+    # after waiting for another claimant. Acquire the lock before projecting the appeal.
+    await run(db, "SELECT id FROM conversations WHERE id=:cid FOR UPDATE", cid=cid)
     chat = await one(
         db,
         """SELECT c.*, a.status appeal_status, a.assigned
         FROM conversations c LEFT JOIN appeals a ON a.id=c.appeal_id
-        WHERE c.id=:cid FOR UPDATE OF c""",
+        WHERE c.id=:cid""",
         cid=cid,
     )
     if not chat or owner is not None and chat.owner != owner:
