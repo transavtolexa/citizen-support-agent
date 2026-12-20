@@ -1869,6 +1869,7 @@
   }
   .source blockquote {
     margin: 5px 0;
+    white-space: pre-line;
     padding-left: 9px;
     border-left: 2px solid var(--outline);
     color: var(--subtitle);
