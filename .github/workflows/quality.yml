@@ -31,6 +31,11 @@ jobs:
       - run: pytest
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LLM_API_KEY: ''
+      EMBEDDING_API_KEY: ''
+      PLAYWRIGHT_BASE_URL: http://127.0.0.1:8080
     defaults:
       run:
         working-directory: frontend
@@ -45,3 +50,39 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Start the demo stack and index bundled sources offline
+        working-directory: .
+        run: |
+          docker compose up -d --build frontend worker
+          docker compose run --build --rm --no-deps -T index python -m citizen_support.retrieval.index --offline
+      - name: Wait for the worker and demo API behind nginx
+        working-directory: .
+        shell: bash
+        run: |
+          worker="$(docker compose ps -q worker)"
+          for attempt in {1..45}; do
+            if [[ "$(docker inspect --format '{{.State.Health.Status}}' "$worker")" == healthy ]] &&
+               curl --silent --fail --max-time 3 "$PLAYWRIGHT_BASE_URL/api/v1/session" |
+                 jq -e '.demo == true and .knowledge.state == "ready"' >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo '::error::Demo stack did not become ready'
+          exit 1
+      - name: Check responsive layouts with mocked API responses
+        run: npm run e2e -- layout.spec.ts
+      - name: Exercise citizen and operator journeys against Docker
+        working-directory: .
+        run: |
+          password="$(docker compose exec -T api cat /run/citizen/operator_password)"
+          test -n "$password"
+          echo "::add-mask::$password"
+          OPERATOR_PASSWORD="$password" npm --prefix frontend run e2e -- journey.spec.ts
+      - if: failure()
+        working-directory: .
+        run: docker compose ps --all
+      - if: always()
+        working-directory: .
+        run: docker compose down --volumes
