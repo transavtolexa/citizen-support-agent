@@ -155,11 +155,22 @@ REASONS = {
 OUTSIDE = "Я консультирую физических лиц по вопросам ФНС. Могу помочь с ИНН, личным кабинетом, декларацией, вычетами, имущественными налогами, платежами и обращениями в ФНС."
 
 
+UNVERIFIED = "Не удалось проверить ответ по материалам ФНС. Этот вопрос разберёт оператор."
+NO_COVERAGE = "В базе нет подтверждённых сведений для указанной процедуры, периода или региона."
+
+
+def public_reason(reason: str | None) -> str:
+    """Keep internal evidence diagnostics out of chat, including on older appeals."""
+    return (
+        reason if reason and (reason in REASONS.values() or reason == NO_COVERAGE) else UNVERIFIED
+    )
+
+
 def escalate(task: Task, reason: str) -> Task:
     task.decision = "ESCALATE"
     task.requires_human = True
     task.escalation_reason = reason
-    task.reply = reason
+    task.reply = public_reason(reason)
     task.question = None
     task.choices = []
     if task.draft.status == "UNAVAILABLE":

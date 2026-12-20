@@ -6,7 +6,7 @@ from opentelemetry import trace
 
 from citizen_support.agent.evidence import ground_batch
 from citizen_support.agent.planning import analyze
-from citizen_support.agent.policy import DOCUMENTS, Intent, escalate, make_task
+from citizen_support.agent.policy import DOCUMENTS, NO_COVERAGE, Intent, escalate, make_task
 from citizen_support.core.config import settings
 from citizen_support.core.privacy import mask
 from citizen_support.core.schemas import Draft, Source, Task
@@ -158,8 +158,7 @@ async def respond(
                 )
             continue
         if not sources or demo and not note:
-            reason = "Нет проверенных материалов для этой процедуры, периода или региона."
-            escalate(task, reason)
+            escalate(task, NO_COVERAGE)
             if progress:
                 await progress("handoff", [task])
         elif note and (demo or note.document_id == faq):

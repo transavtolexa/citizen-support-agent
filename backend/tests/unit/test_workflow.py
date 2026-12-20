@@ -176,3 +176,16 @@ async def test_exact_faq_still_requires_model_analysis_and_matching_source(
     monkeypatch.setattr(cloud, "generate", generate)
     [task] = await workflow.respond("Как узнать свой ИНН?", [], [])
     assert task.reply == REFERENCE.excerpt and task.decision == "ANSWER" and calls == [Plan]
+
+
+def test_handoff_diagnostics_are_visible_only_in_the_card() -> None:
+    from citizen_support.agent.planning import local_plan
+    from citizen_support.agent.policy import NO_COVERAGE, REASONS, UNVERIFIED, escalate, make_task
+
+    task = make_task(local_plan("Как войти в кабинет?", [])[0], 1)
+    technical = "Номер цитаты не входит в набор фрагментов."
+    escalate(task, technical)
+    assert task.escalation_reason == task.draft.reason == technical
+    assert workflow.compose([task])[0] == UNVERIFIED
+    for reason in (NO_COVERAGE, REASONS["individual"]):
+        assert escalate(task, reason).reply == reason
