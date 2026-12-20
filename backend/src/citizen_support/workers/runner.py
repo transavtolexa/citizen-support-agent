@@ -122,12 +122,8 @@ async def process(job: RowMapping) -> None:
                 status="question" if clarify else "chat",
                 cid=cid,
             )
-        # The queued system message already explains a standalone handoff.
-        visible = [
-            x
-            for x in changed
-            if x.priority != "URGENT" and (len(changed) > 1 or not x.requires_human)
-        ]
+        # Handoffs, including their public explanations, were published when queued.
+        visible = [x for x in changed if not x.requires_human]
         body, refs, choices = compose(visible)
         if body:
             await append_message(db, cid, "agent", body, sources=refs, choices=choices)

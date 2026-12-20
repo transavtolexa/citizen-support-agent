@@ -6,7 +6,7 @@ from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from citizen_support.agent.planning import local_plan
-from citizen_support.agent.policy import REASONS, escalate
+from citizen_support.agent.policy import REASONS, escalate, public_reason
 from citizen_support.agent.workflow import SUPPORT, assemble
 from citizen_support.core.config import settings
 from citizen_support.core.schemas import PRIORITIES, Source, Task
@@ -160,7 +160,28 @@ async def summarize(db: AsyncConnection, aid: int) -> None:
     )
 
 
+def _handoff_reason(reply: str, priority: str) -> str:
+    # Older tasks can contain a verifier diagnostic in reply as well as escalation_reason.
+    if priority == "URGENT":
+        return REASONS["incident"]
+    return public_reason(reply)
+
+
 async def handoff(db: AsyncConnection, cid: int, aid: int, decisions: list[Task], mid: int) -> None:
+    # The API and worker can both escalate the same input, including after a retry.
+    # The conversation lock serializes revisions and public notices in one transaction.
+    previous = await rows(
+        db,
+        """SELECT DISTINCT agent_result->>'reply' AS reply, agent_result->>'priority' AS priority
+        FROM revisions WHERE appeal_id=:aid AND message_id=:mid
+        AND agent_result->>'requires_human'='true'""",
+        aid=aid,
+        mid=mid,
+    )
+    announced = {_handoff_reason(row.reply, row.priority) for row in previous}
+    reasons = dict.fromkeys(
+        _handoff_reason(t.reply, t.priority) for t in decisions if t.requires_human
+    )
     await save_tasks(db, aid, decisions, mid)
     fresh = await scalar(
         db,
@@ -169,27 +190,19 @@ async def handoff(db: AsyncConnection, cid: int, aid: int, decisions: list[Task]
         RETURNING id""",
         aid=aid,
     )
-    alert = any(x.priority == "URGENT" for x in decisions)
+    incident = REASONS["incident"]
+    notice = [reason for reason in reasons if reason != incident and reason not in announced]
     if fresh:
         await run(db, "UPDATE conversations SET status='waiting' WHERE id=:cid", cid=cid)
-        reason = next((x.escalation_reason for x in decisions if x.requires_human), None)
-        # A risk alert is sent immediately with the official support link.
-        explanation = "" if alert else ((reason or "Нужна помощь специалиста.") + " ")
-        await append_message(
-            db,
-            cid,
-            "system",
-            f"{explanation}Обращение № {aid} в учебном сервисе ожидает оператора.",
+        notice.append(f"Обращение № {aid} в учебном сервисе ожидает оператора.")
+    elif reasons and not announced:
+        notice.append(
+            f"Сообщение добавлено к обращению № {aid}. Оно по-прежнему ожидает оператора."
         )
-    if alert and not await scalar(
-        db,
-        """SELECT true FROM messages WHERE conversation_id=:cid AND role='agent'
-        AND id>:mid AND text=:alert LIMIT 1""",
-        cid=cid,
-        mid=mid,
-        alert=REASONS["incident"],
-    ):
-        await append_message(db, cid, "agent", REASONS["incident"], sources=[SUPPORT])
+    if notice:
+        await append_message(db, cid, "system", " ".join(notice))
+    if incident in reasons and incident not in announced:
+        await append_message(db, cid, "agent", incident, sources=[SUPPORT])
     await event(db, cid, "operator.requested" if fresh else "appeal.updated")
 
 

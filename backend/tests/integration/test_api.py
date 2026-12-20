@@ -72,6 +72,7 @@ async def test_mixed_appeal_and_exclusive_operator(
     await step()
     data = (await user.get(path)).json()
     assert data["conversation"]["stage"] is None
+    assert sum(m["text"].count("Нужна индивидуальная проверка") for m in data["items"]) == 1
     assert data["items"][-1]["sources"][0]["url"].startswith("https://service.nalog.ru")
     assert "excerpt" not in data["items"][-1]["sources"][0]
     assert (await post(user, path, text="За обучение, за себя в 2025 году")).status_code == 200
@@ -169,6 +170,7 @@ async def test_immediate_claim_and_session_expiry(
         await release_expired(db)
     assert (await post(user, path, text="Ещё вопрос про вычет")).status_code == 200
     assert await take() is None
+    assert (await user.get(path)).json()["items"][-1]["role"] == "citizen"
     assert (await b.get(url)).json()["status"] == "WAITING_FOR_OPERATOR"
     assert (await post(b, url + "/claim")).status_code == 200
     assert not (await b.get(url)).json()["has_operator_reply"]
@@ -296,6 +298,86 @@ async def test_urgent_support_link_is_delivered_once_before_search(
     assert sum("Не пересылайте" in m["text"] for m in after["items"]) == 1
     assert after["items"][-1]["sources"][0]["url"] == "https://service.nalog.ru/inn.do"
     await post(user, url + "/close")
+
+
+async def test_repeated_handoffs_acknowledge_each_input_once(
+    clients: list[httpx.AsyncClient],
+) -> None:
+    from citizen_support.agent.policy import REASONS
+
+    user, op, _ = clients
+    cid = (await post(user, "conversations")).json()["id"]
+    path = f"conversations/{cid}/messages"
+    assert (await post(user, path, text="Позовите оператора")).status_code == 200
+    thread = (await user.get(path)).json()
+    aid = thread["conversation"]["appeal_id"]
+    url = f"operator/appeals/{aid}"
+    queued_at = (await op.get(url)).json()["queued_at"]
+    assert REASONS["operator"] in thread["items"][-1]["text"]
+    for text in (
+        "Почему не пришли деньги по заявлению?",
+        "Почему отказали в вычете? Почему мой платёж не поступил? Как узнать ИНН?",
+        "Вижу чужие документы. Как узнать ИНН?",
+    ):
+        start = len(thread["items"])
+        key = str(uuid4())
+        for _ in range(2):
+            assert (await post(user, path, key=key, text=text)).status_code == 200
+        # Acknowledgement must be durable before the worker gets the job.
+        early = (await user.get(path)).json()["items"][start:]
+        assert early[0]["role"] == "citizen"
+        assert f"добавлено к обращению № {aid}" in early[1]["text"]
+        await step()
+        thread = (await user.get(path)).json()
+        assert thread["conversation"]["appeal_id"] == aid
+        messages = thread["items"][start:]
+        assert len([m for m in messages if m["role"] == "system"]) == 1
+        reason = REASONS["incident" if "чужие" in text else "individual"]
+        assert sum(m["text"].count(reason) for m in messages) == 1
+        if "ИНН" in text:
+            assert messages[-1]["sources"][0]["url"] == "https://service.nalog.ru/inn.do"
+        if "чужие" in text:
+            assert early[-1]["sources"][0]["source_id"] == "support-static"
+    card = (await op.get(url)).json()
+    assert card["priority"] == "URGENT" and card["queued_at"] == queued_at
+    await post(user, f"conversations/{cid}/close")
+
+
+async def test_worker_handoff_keeps_verifier_diagnostics_in_operator_card(
+    clients: list[httpx.AsyncClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from citizen_support.agent import workflow
+    from citizen_support.agent.policy import UNVERIFIED, escalate
+    from citizen_support.core.schemas import Source, Task
+
+    diagnostic = "raw verifier diagnostic"
+
+    async def no_evidence(task: Task, demo: bool) -> list[Source]:
+        return []
+
+    def legacy_rejection(task: Task, reason: str) -> Task:
+        # Simulate the old format with internal details in both fields.
+        escalate(task, diagnostic)
+        task.reply = diagnostic
+        return task
+
+    monkeypatch.setattr(workflow, "retrieve", no_evidence)
+    monkeypatch.setattr(workflow, "escalate", legacy_rejection)
+    user, op, _ = clients
+    cid = (await post(user, "conversations")).json()["id"]
+    path = f"conversations/{cid}/messages"
+    for text in ("Как узнать ИНН?", "Как войти в личный кабинет? Как подать декларацию?"):
+        assert (await post(user, path, text=text)).status_code == 200
+        await step()
+    thread = (await user.get(path)).json()
+    assert diagnostic not in str(thread)
+    assert [m["role"] for m in thread["items"]] == ["citizen", "system"] * 2
+    assert all(m["text"].count(UNVERIFIED) == 1 for m in thread["items"][1::2])
+    aid = thread["conversation"]["appeal_id"]
+    card = (await op.get(f"operator/appeals/{aid}")).json()
+    assert len(card["tasks"]) == 3
+    assert all(t["escalation_reason"] == diagnostic for t in card["tasks"])
+    await post(user, f"conversations/{cid}/close")
 
 
 @pytest.mark.parametrize("configured", ["llm_api_key", "embedding_api_key"])
