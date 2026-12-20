@@ -31,7 +31,11 @@ for (const viewport of [
     expect(await page.locator('body').evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
       viewport.width,
     )
-    await page.screenshot({ path: info.outputPath('home.png') })
+    await expect(page.getByRole('button', { name: 'Как войти в личный кабинет?' })).toHaveCSS(
+      'opacity',
+      '1',
+    )
+    await page.screenshot({ path: info.outputPath('home.png'), animations: 'disabled' })
     await page.getByRole('button', { name: 'Другие вопросы' }).click()
     await expect(page.getByRole('button', { name: 'Где проверить свой ИНН?' })).toBeVisible()
     await page.getByRole('button', { name: 'Тёмная тема' }).click()
@@ -40,7 +44,11 @@ for (const viewport of [
       'opacity',
       '1',
     )
-    await page.screenshot({ path: info.outputPath('dark.png') })
+    await page.mouse.move(0, 0)
+    await expect(
+      page.getByRole('button', { name: 'Не пришло уведомление. Что делать?' }),
+    ).toHaveCSS('opacity', '1')
+    await page.screenshot({ path: info.outputPath('dark.png'), animations: 'disabled' })
     if (viewport.width < 1000) {
       await page.getByRole('button', { name: 'История диалогов' }).click()
       await expect(page.getByRole('dialog')).toBeVisible()

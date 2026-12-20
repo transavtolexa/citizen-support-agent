@@ -142,6 +142,9 @@ test('показывает статус передачи только после
   await screen.findByText('Чат с помощником')
   await user.click(screen.getByLabelText('Позвать оператора'))
   await screen.findByRole('alert')
+  const official = screen.getByRole('link', { name: 'Связаться с ФНС' })
+  expect(official).toHaveAttribute('target', '_blank')
+  expect(official).toHaveAttribute('href', 'https://www.nalog.gov.ru/rn77/service/obr_fts/')
   expect(screen.queryByText(/Ожидает оператора · №/)).toBeNull()
   data.conversation.status = 'waiting'
   await user.click(screen.getByText('Проверить статус'))
@@ -170,4 +173,19 @@ test('открывает предыдущую страницу истории п
   expect(await screen.findByText('Ранний вопрос')).toBeVisible()
   expect(screen.getByText('Как узнать свой ИНН?')).toBeVisible()
   expect(screen.queryByText('Ранние сообщения')).toBeNull()
+})
+
+test('при подготовке базы знаний виден прогресс и доступна передача оператору', async () => {
+  const user = userEvent.setup()
+  server.use(
+    http.post('/api/v1/conversations/12/handoff', () => {
+      data.conversation.status = 'waiting'
+      return HttpResponse.json({ ok: true })
+    }),
+  )
+  renderApp('/', null, { state: 'indexing', detail: 'Подготовлено векторов — 12 из 30' })
+  expect(await screen.findByText(/Подготовлено векторов — 12 из 30/)).toBeVisible()
+  expect(screen.getByText(/автоматические ответы станут доступны/)).toBeVisible()
+  await user.click(screen.getByLabelText('Позвать оператора'))
+  expect(await screen.findByText('Ожидает оператора · № 1')).toBeVisible()
 })

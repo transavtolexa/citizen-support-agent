@@ -90,9 +90,11 @@ export function useChat(id: number) {
     messages: history.data?.pages.toReversed().flatMap((page) => page.items) ?? [],
     mutation,
     perform,
-    checkStatus: () => {
-      if (created.current && !id) void navigate('/chat/' + created.current)
-      else if (id) void history.refetch()
-    },
+    checkStatus: created.current
+      ? () => {
+          if (created.current && !id) void navigate('/chat/' + created.current)
+          else if (id) void history.refetch()
+        }
+      : undefined,
   }
 }

@@ -86,6 +86,7 @@ export function Chat({ session, id, reconnecting }: Props & { reconnecting: bool
   const canSend = !closed && !busy && !pending && !unavailable
   const last = mutation.variables
   const home = !id && !pendingText
+  const preparing = ['pending', 'loading', 'indexing'].includes(session.knowledge.state)
   const confirmed = last?.action === 'handoff' && (waiting || active || closed)
   return (
     <>
@@ -112,7 +113,14 @@ export function Chat({ session, id, reconnecting }: Props & { reconnecting: bool
           )}
           {session.knowledge.state !== 'ready' && (
             <div className="banner" role="status">
+              {preparing && <strong>Готовим базу знаний. </strong>}
               {session.knowledge.detail}
+              {preparing && (
+                <div>
+                  При первом запуске автоматические ответы станут доступны после подготовки. Уже
+                  можно позвать оператора.
+                </div>
+              )}
             </div>
           )}
           {c && (
@@ -210,11 +218,13 @@ export function Chat({ session, id, reconnecting }: Props & { reconnecting: bool
           <div id="dock">
             {mutation.error && last && !confirmed && (
               <ErrorNote error={mutation.error} retry={() => perform(last.action, last.text)}>
-                {last.action === 'handoff' && (
+                {(last.action === 'handoff' || last.action === 'messages') && (
                   <>
-                    <Button size="sm" onClick={checkStatus}>
-                      Проверить статус
-                    </Button>{' '}
+                    {checkStatus && (
+                      <Button size="sm" onClick={checkStatus}>
+                        Проверить статус
+                      </Button>
+                    )}{' '}
                     <a
                       href="https://www.nalog.gov.ru/rn77/service/obr_fts/"
                       target="_blank"

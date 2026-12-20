@@ -32,7 +32,11 @@ export function emitUpdate() {
   )
 }
 
-export function renderApp(url = '/', operator: string | null = null) {
+export function renderApp(
+  url = '/',
+  operator: string | null = null,
+  knowledge = session.knowledge,
+) {
   useUI.setState({ drafts: {}, lastChat: null })
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -42,7 +46,9 @@ export function renderApp(url = '/', operator: string | null = null) {
     removeListener: vi.fn(),
   }))
   vi.stubGlobal('EventSource', Channel)
-  server.use(http.get('/api/v1/session', () => HttpResponse.json({ ...session, operator })))
+  server.use(
+    http.get('/api/v1/session', () => HttpResponse.json({ ...session, operator, knowledge })),
+  )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
   return render(
     <QueryClientProvider client={client}>
