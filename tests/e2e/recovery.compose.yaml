@@ -1,0 +1,25 @@
+# Overlay for tests/e2e/recovery.py only. Each run has its own Compose project.
+services:
+  db:
+    ports: !reset []
+  api:
+    environment: &offline
+      LLM_API_KEY: ""
+      EMBEDDING_API_KEY: ""
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}-api
+    build: !reset null
+  index:
+    image: ${COMPOSE_PROJECT_NAME}-api
+    build: !reset null
+    command: python -m citizen_support.retrieval.index --offline
+    environment: *offline
+  worker:
+    image: ${COMPOSE_PROJECT_NAME}-api
+    build: !reset null
+    restart: "no"
+    environment:
+      <<: *offline
+      JOB_TIMEOUT: "12"
+  frontend:
+    ports: !override ["127.0.0.1:18089:80"]
