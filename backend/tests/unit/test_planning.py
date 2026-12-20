@@ -210,3 +210,14 @@ async def test_procedure_fallback_never_bypasses_safety(monkeypatch: pytest.Monk
     intent.action = "incident"
     [result] = await analyze(text, [], [], False)
     assert result.action == "incident"
+
+
+@pytest.mark.parametrize("action", ["search", "incident", "individual"])
+async def test_invalid_pair_recovers_known_route_without_losing_risk(monkeypatch, action):
+    q = "Куда обратиться за регистрационной картой для входа в кабинет?"
+    [wrong] = local_plan(q, [])
+    wrong.subcategory = "REGISTRATION"
+    wrong.action = action
+    _mock_plan(monkeypatch, wrong)
+    [planned] = await analyze(q, [], [], False)
+    assert (planned.category, planned.subcategory, planned.action) == ("ACCOUNT", "LOGIN", action)
