@@ -1,0 +1,1038 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Налоговый помощник — макет сервиса</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+ color-scheme:light; --page:#f4f7fc;--paper:#fff;--ink:#172a49;--muted:#60728c;--hint:#7386a0;
+ --line:#e1e9f4;--outline:#d1dff2;--blue:#1262ed;--bright:#1261ee;--hover:#0952d4;
+ --tint:#edf4ff;--soft:#f5f8fe;--icon:#68809f;--red:#df334a;--redbg:#ffedf1;
+ --hero:linear-gradient(108deg,#e4efff 2%,#e0eeff 53%,#bfd9ff 100%);--subtitle:#435e81;
+ --shade:0 3px 7px #204a8b04,0 1px 3px #1f437207; --lift:0 8px 26px #164c9215;
+ --ring:#7faaff; --bar:78px;--rail:clamp(265px,21.1vw,314px);--gutter:clamp(24px,4.7vw,100px);
+ --inner:min(100% - var(--gutter)*2, 924px); --gap:16px;
+}
+:root.dark{
+ color-scheme:dark;--page:#0d192b;--paper:#16243a;--ink:#eef5ff;--muted:#adbed6;--hint:#a0b2ca;
+ --line:#293c55;--outline:#385172;--blue:#83b8ff;--bright:#2568e8;--hover:#155cdf;
+ --tint:#203e65;--soft:#1d304b;--icon:#9ab4d6;--red:#ff95a4;--redbg:#482e40;
+ --hero:linear-gradient(108deg,#18385d,#1b437a 62%,#22569e);--subtitle:#ccdff9;--shade:0 3px 8px #0001;--lift:0 8px 26px #040b1e36;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--page);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+body,button,textarea,input,select{font-variant-numeric:tabular-nums}
+button,textarea,input,select{font:inherit;color:inherit;margin:0}
+button,a,input,select,textarea{-webkit-tap-highlight-color:transparent}
+button{border:0;background:none;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:9px;text-align:left;transition:background .16s,color .16s,border-color .16s,box-shadow .16s,transform .16s}
+button:active:not(:disabled){transform:scale(.982)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid var(--ring);outline-offset:3px}
+textarea,input,select{background:var(--paper);min-width:0;border:1px solid var(--outline);border-radius:11px;padding:10px 12px}
+textarea,input{outline:0}
+input:focus,textarea:focus{border-color:var(--blue)}
+::placeholder{color:var(--hint);opacity:1}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+svg{display:block;flex-shrink:0}
+.ico{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3,p{margin:0}
+[hidden]{display:none!important}
+small{font-size:13px;color:var(--muted)}
+.row{display:flex;align-items:center;gap:10px}
+.grow{flex:1;min-width:0}
+.ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.square{width:40px;height:40px;border-radius:12px;flex-shrink:0;color:var(--muted)}
+.square:hover,.light-btn:hover,.foot-btn:hover,.hist:hover,.user:hover{background:var(--tint);color:var(--blue)}
+.square .ico{width:21px;height:21px}
+.btn{display:inline-flex;min-height:44px;padding:10px 17px;border-radius:12px;font-weight:590;font-size:15px;line-height:1.25;color:var(--blue);background:var(--tint)}
+.btn:hover{background:color-mix(in srgb,var(--tint) 91%,var(--blue))}
+.primary,.send{color:#fff;background:var(--bright)}
+.primary:hover,.send:hover{background:var(--hover)}
+.small{min-height:36px;padding:9px 13px;font-size:14px;border-radius:10px}
+.negative{color:var(--red);background:var(--redbg)}
+.light-btn{font-size:14px;color:var(--blue);font-weight:550;border-radius:10px;padding:8px 10px;gap:7px}
+.light-btn .ico{height:17px;width:17px}
+.panel{display:flex;flex-direction:column;height:100%;height:100dvh}
+header{height:var(--bar);flex-shrink:0;background:var(--paper);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 clamp(22px,2.4vw,48px) 0 25px;z-index:5}
+.brand{font-size:21px;letter-spacing:-.7px;font-weight:735;gap:11px;color:var(--ink);white-space:nowrap}
+.mark{width:42px;height:42px}
+.brand b{color:var(--blue);font-weight:inherit}
+#menu{display:none}
+#operatorHelp{font-size:14px;min-height:41px;border-radius:12px;font-weight:600;gap:9px;padding:9px 16px}
+#operatorHelp .ico{width:19px;height:19px}
+#theme{color:var(--ink)}
+.divider{height:26px;width:1px;background:var(--line)}
+.user{padding:5px 7px;gap:10px;font-weight:560;border-radius:13px;white-space:nowrap}
+.avatar{display:grid;place-items:center;flex-shrink:0;width:38px;height:38px;border-radius:50%;background:var(--tint);color:var(--blue);font-size:14px;font-weight:650}
+.user>.ico{width:16px;color:var(--muted)}
+.dropdown{position:absolute;top:calc(var(--bar) - 7px);right:24px;padding:8px;width:258px;background:var(--paper);border:1px solid var(--line);box-shadow:var(--lift),0 12px 40px #183e6910;border-radius:17px;z-index:20}
+.pop-text{padding:10px 12px 14px;border-bottom:1px solid var(--line);font-size:14px;line-height:1.5;color:var(--muted);margin-bottom:5px}
+.workspace{flex:1;min-height:0;display:flex}
+.sidebar{width:var(--rail);background:var(--paper);display:flex;flex-direction:column;padding:26px 18px 17px;border-right:1px solid var(--line);flex-shrink:0}
+.new-chat{align-self:stretch;min-height:50px;border-radius:14px;font-size:16px;margin:0 4px;box-shadow:0 4px 10px #186af018}
+.new-chat .ico{stroke-width:2}
+.history-top{justify-content:space-between;margin:26px 2px 6px 12px}
+.history-top h2{font-size:18px;font-weight:665;letter-spacing:-.4px}
+#searchToggle{width:34px;height:34px}
+#searchToggle .ico{width:19px}
+#search{width:calc(100% - 12px);margin:7px 6px 3px;font-size:14px}
+#history{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding-bottom:20px}
+.stamp{font-size:13px;line-height:1.5;font-weight:500;color:var(--hint);margin:21px 12px 6px}
+.stamp:first-child{margin-top:8px}
+.hist{width:100%;border-radius:11px;gap:11px;padding:11px 12px;justify-content:flex-start;font-size:14.5px;line-height:20px;letter-spacing:-.12px;margin:1px 0}
+.hist .ico{color:var(--icon);width:17px;height:17px}
+.hist span{flex:1}
+.hist.active{font-weight:550;background:var(--tint);color:var(--blue)}
+.hist.active .ico,.hist:hover .ico{color:var(--blue)}
+.hist i{height:7px;width:7px;flex:none;border-radius:50%;background:#ef445d}
+.side-foot{padding-top:12px;border-top:1px solid var(--line);display:grid;gap:2px}
+.foot-btn{justify-content:flex-start;width:100%;gap:12px;padding:12px;font-weight:500;font-size:14.5px;border-radius:11px;color:var(--ink)}
+.foot-btn .ico{width:19px;height:19px;color:var(--icon)}
+.foot-btn .ico + .ico{margin-left:auto;width:16px}
+#curtain{position:fixed;inset:0;background:#06163555;z-index:7}
+.stage{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;position:relative}
+.scroller{overflow:auto;flex:1;min-height:0;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--outline) transparent}
+#home{width:var(--inner);margin:0 auto;min-height:100%;display:flex;flex-direction:column;justify-content:center;padding:clamp(18px,2.1vh,42px) 0 clamp(14px,1.9vh,38px)}
+.hero{display:flex;align-items:center;isolation:isolate;overflow:hidden;position:relative;background:var(--hero);min-height:clamp(206px,26.5vh,268px);border-radius:26px;padding:26px clamp(28px,3.3vw,54px)}
+.greeting{z-index:1;pointer-events:none}
+h1{font-size:clamp(34px,2.95vw,46px);line-height:1.13;letter-spacing:-1.45px;font-weight:715}
+h1 span{display:block;color:var(--blue)}
+.greeting p{color:var(--subtitle);font-size:clamp(16px,1.22vw,19px);line-height:1.46;letter-spacing:-.17px;margin-top:16px}
+.art{position:absolute;right:0;bottom:0;height:100%;width:48%;overflow:visible}
+.hero:before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 79% 107%,#8fbaff70,transparent 46%)}
+.dark .art{filter:brightness(.92)}
+.questions-title{justify-content:space-between;margin:clamp(21px,3.3vh,44px) 0 15px}
+.questions-title h2{font-size:clamp(21px,1.7vw,25px);letter-spacing:-.7px;font-weight:685}
+#shuffle{margin-right:-8px;font-size:14.5px}
+#shuffle .ico{stroke-width:2}
+.suggestions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
+.prompt{display:flex;align-items:flex-start;justify-content:space-between;flex-direction:column;position:relative;background:var(--paper);color:var(--ink);border:1px solid var(--line);box-shadow:var(--shade);padding:clamp(16px,2.1vh,23px) clamp(17px,1.55vw,25px);border-radius:20px;gap:12px;min-height:clamp(128px,15.6vh,156px);font-size:clamp(16px,1.21vw,18px);line-height:1.32;font-weight:555;letter-spacing:-.19px}
+.prompt>.ico{width:18px;height:18px;position:absolute;top:20px;right:19px;color:var(--icon);transition:transform .16s}
+.topic-art{width:47px;height:43px;overflow:visible}
+.prompt:first-child span,.prompt:nth-child(3) span{max-width:16ch}
+.prompt span{max-width:21ch;text-wrap:balance;min-height:2.64em}
+@media (hover:hover){
+.prompt:hover{color:var(--blue);border-color:#a9caff;box-shadow:var(--lift);transform:translateY(-3px)}
+.prompt:hover>.ico{transform:translate(2px,-2px);color:var(--blue)}
+}
+#dock{width:var(--inner);margin:0 auto;padding:8px 0 max(env(safe-area-inset-bottom),22px);flex-shrink:0}
+.composer{display:flex;align-items:center;gap:12px;padding:13px 15px 13px 23px;border:1.5px solid var(--outline);box-shadow:0 5px 20px #143d760b,0 1px 3px #28518006;border-radius:22px;background:var(--paper);transition:border-color .15s,box-shadow .15s}
+.composer:focus-within{border-color:var(--ring);box-shadow:0 0 0 3px #397ef513,0 4px 18px #2042810b}
+.composer textarea{border:0;resize:none;flex:1;font-size:16.5px;line-height:24px;padding:4px 0;max-height:124px;min-height:32px;background:transparent;border-radius:0}
+.send{width:47px;height:47px;border-radius:15px;flex-shrink:0;align-self:flex-end}
+.send .ico{width:24px;height:24px;stroke-width:2.1}
+.privacy{display:flex;align-items:center;justify-content:center;gap:7px;color:var(--muted);font-size:12.5px;margin:13px 0 0;line-height:1.36;letter-spacing:.01px}
+.privacy .ico{width:15px;height:15px}
+#threadTop{flex-shrink:0;display:flex;align-items:center;gap:14px;background:var(--paper);border-bottom:1px solid var(--line);padding:13px clamp(18px,3vw,44px)}
+#threadTop h2,.ticketBar h2{font-size:18px;letter-spacing:-.45px}
+#threadTop small,.ticketBar small{display:block;margin-top:2px}
+#messages{width:var(--inner);max-width:820px;margin:auto;padding:28px 0 16px}
+.line{display:flex;align-items:flex-start;gap:11px;margin:0 0 22px;animation:arrive .2s ease-out}
+.line.me{justify-content:flex-end}
+.line .avatar{background:var(--paper);border:1px solid var(--line);width:40px;height:40px}
+.line .avatar .mark{width:27px;height:27px}
+.message{min-width:0;max-width:85%}
+.bubble{padding:17px 20px;line-height:1.58;font-size:16px;overflow-wrap:anywhere;white-space:pre-line;background:var(--paper);border-radius:5px 19px 19px;box-shadow:var(--shade)}
+.me .bubble{color:#fff;background:var(--bright);border-radius:19px 5px 19px 19px}
+.bubble strong{display:block;font-weight:640;margin-bottom:6px;line-height:1.4}
+.speaker{font-size:13px;font-weight:550;color:var(--muted);margin:0 0 5px 2px}
+.source{border-top:1px solid var(--line);padding-top:12px;margin-top:14px;font-size:14px;white-space:normal}
+.source-label{font-size:13px;font-weight:550;color:var(--muted)}
+.source ul{list-style:none;margin:3px 0 -5px;padding:0}
+.source a{display:inline-flex;align-items:center;max-width:100%;gap:8px;padding:6px 0;line-height:1.45;font-weight:580;border-radius:4px}
+.source a:hover{text-underline-offset:3px}
+.source .ico{width:17px;height:17px}
+.source .ico:last-child{width:15px;height:15px;margin-left:-4px}
+.me .source{border-color:#ffffff52}
+.me .source-label,.me .source a{color:inherit}
+@media(pointer:coarse){.source a{min-height:44px}}
+.vote,.chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px}
+.vote .light-btn{font-size:13px;color:var(--muted);padding:6px 9px}
+.vote .light-btn:hover,.vote .selected{color:var(--blue);background:var(--tint)}
+.chips .btn{font-weight:520;background:var(--paper);border:1px solid var(--outline);border-radius:16px}
+.chips .btn:hover{border-color:var(--blue)}
+.note{background:var(--tint);color:var(--subtitle);width:fit-content;max-width:100%;margin:12px auto 23px;padding:9px 15px;border-radius:14px;text-align:center;font-size:13px;overflow-wrap:anywhere}
+.note .btn{margin:4px 0 4px 8px;background:var(--paper)}
+.loading{font-size:14px;color:var(--muted);display:flex;gap:9px;align-items:center;padding-bottom:16px}
+.loading .ico{color:var(--blue);animation:spin 1.4s linear infinite}
+#closed{text-align:center;padding:6px}
+#closed span{margin-right:12px;color:var(--muted)}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes arrive{from{transform:translateY(4px);opacity:.1}to{transform:none;opacity:1}}
+@keyframes wiggle{0%,100%{transform:rotate(0)}40%{transform:rotate(-12deg)}75%{transform:rotate(7deg)}}
+.hero:hover .hand{animation:wiggle .65s ease-in-out 2;transform-origin:353px 166px}
+dialog{color:var(--ink);border:1px solid var(--line);border-radius:22px;background:var(--paper);padding:25px;max-width:min(445px,92vw);box-shadow:0 22px 80px #102e6136}
+dialog::backdrop{background:#10254560;backdrop-filter:blur(3px)}
+dialog h2{font-size:22px;letter-spacing:-.5px}
+dialog p{margin:18px 0 24px;line-height:1.6;color:var(--muted)}
+dialog .actions{justify-content:flex-end;flex-wrap:wrap}
+#toast{position:fixed;z-index:25;max-width:90%;width:max-content;padding:12px 20px;background:#1f3554;color:#fff;box-shadow:var(--lift);border-radius:14px;bottom:110px;left:50%;transform:translateX(-50%);text-align:center;font-size:14px}
+
+/* Рабочее место оператора */
+#operator{display:grid;grid-template-columns:clamp(280px,23vw,355px) minmax(0,1fr) clamp(315px,26vw,385px);flex:1;min-height:0}
+#registry,#inspect{padding:23px 20px;overflow:auto;background:var(--paper);scrollbar-width:thin}
+#registry{border-right:1px solid var(--line)}
+#inspect{border-left:1px solid var(--line)}
+#operator h2{font-size:20px;letter-spacing:-.55px}
+#operator .ticketBar h2{font-size:17px}
+#operator h3{font-size:15px;font-weight:650}
+#operator .seg{display:flex;padding:4px;gap:3px;margin:17px 0 12px;border-radius:12px;background:var(--page)}
+.seg button{flex:1;min-height:35px;font-size:13px;border-radius:9px;color:var(--muted);justify-content:center;white-space:nowrap;letter-spacing:-.25px}
+.seg .on{background:var(--paper);color:var(--blue);font-weight:620;box-shadow:var(--shade)}
+#registry input{width:100%;font-size:14px}
+#tickets{display:grid;margin-top:12px;gap:6px;grid-template-columns:minmax(0,1fr)}
+.ticket{flex-direction:column;align-items:flex-start;gap:6px;padding:14px;border:1px solid transparent;border-radius:15px}
+.ticket:hover{background:var(--soft)}
+.ticket.current{background:var(--tint);border-color:var(--ring)}
+.ticket strong{font-size:15px;font-weight:615;overflow-wrap:anywhere;width:100%}
+.ticket .row{width:100%;justify-content:space-between}
+.tag{display:inline-flex;font-size:12px;line-height:1.55;border-radius:7px;padding:3px 8px;font-weight:560;background:var(--tint);color:var(--blue)}
+.tag.urgent{background:var(--redbg);color:var(--red)}
+.tag.normal{background:var(--page);color:var(--muted)}
+.ticketBar{display:flex;align-items:center;gap:10px;padding:17px 22px;min-height:83px;background:var(--paper);border-bottom:1px solid var(--line)}
+#opThread{padding:23px}
+#opThread .bubble{font-size:15px;padding:14px 17px}
+#opThread .message{max-width:90%}
+#opThread .line:not(.me) .bubble{background:var(--tint);color:var(--ink)}
+#opThread .visitor .bubble{background:var(--paper);border-radius:5px 18px 18px}
+#opThread .visitor{justify-content:flex-start}
+#opCompose{padding:8px 18px 18px}
+#opCompose .composer{padding:10px 11px 10px 15px;border-radius:16px}
+#opCompose .composer textarea{font-size:15px}
+#opCompose .send{width:42px;height:42px;border-radius:12px}
+#opCompose>small{display:block;text-align:center;padding:12px}
+#inspect label{display:block;margin:17px 0 6px;font-size:13px;color:var(--muted)}
+#inspect select,#inspect textarea{width:100%;font-size:14px;line-height:1.5}
+#inspect textarea{resize:vertical;min-height:130px}
+#inspect .why{padding:14px;border-radius:13px;background:var(--soft);font-size:14px;margin:20px 0;color:var(--subtitle);overflow-wrap:anywhere}
+.why b{display:block;margin-bottom:4px;color:var(--ink)}
+#inspect .btn{width:100%;margin-top:13px}
+#inspect .source{margin-top:11px}
+#opNav{display:none}
+.empty{font-size:14px;color:var(--muted);padding:16px;text-align:center}
+@media(min-height:990px) and (min-width:1100px){
+ #home{padding:27px 0 22px}
+ .hero{min-height:285px}
+ .prompt{min-height:160px;padding:23px 24px}
+ .suggestions{gap:20px}
+ #dock{padding-bottom:32px}
+}
+@media(max-height:855px) and (min-width:761px){
+ :root{--bar:68px;--gap:13px}
+ #home{padding:14px 0}
+ .hero{min-height:clamp(175px,25vh,209px);padding-block:18px}
+ h1{font-size:36px}
+ .greeting p{margin-top:11px;font-size:16px}
+ .questions-title{margin:clamp(14px,2.4vh,22px) 0 12px}
+ .questions-title h2{font-size:22px}
+ .prompt{min-height:clamp(110px,15.2vh,132px);padding:13px 19px;gap:9px;font-size:16px}
+ .topic-art{height:39px;width:43px}
+ .composer{padding-block:11px}
+ #dock{padding-bottom:16px}
+ .privacy{margin-top:10px}
+ .sidebar{padding-top:20px}
+ .history-top{margin-top:19px}
+ .stamp{margin-top:14px}
+ .hist{padding-block:9px}
+}
+@media(max-height:709px) and (min-width:761px){
+ :root{--bar:60px;--gap:11px}
+ #home{padding:15px 0 9px}
+ .hero{min-height:162px;padding-block:15px}
+ h1{font-size:31px}
+ .greeting p{font-size:15px;margin-top:9px}
+ .questions-title{margin:10px 0 7px}
+ .questions-title h2{font-size:20px}
+ .prompt{min-height:103px;padding:12px 17px;gap:7px;font-size:15.5px}
+ .prompt>.ico{top:14px;right:13px}
+ .topic-art{height:34px;width:38px}
+ .composer{padding-block:8px}
+ .send{height:42px;width:42px}
+ .privacy{margin-top:7px}
+ #dock{padding-bottom:12px}
+ .sidebar{padding-top:16px}
+ .hist{padding-block:7px}
+ .history-top{margin-top:13px}
+ .stamp{margin-top:10px}
+}
+@media(max-width:1180px){
+ :root{--rail:250px;--gutter:32px;--gap:13px}
+ .sidebar{padding-inline:13px}
+ .prompt{padding-inline:16px;font-size:16px}
+ .hero{padding-inline:30px}
+ h1{font-size:34px}
+ .greeting p{font-size:15px}
+ .art{width:46%}
+ .hist{font-size:14px}
+ #registry,#inspect{padding-inline:14px}
+ #operator{grid-template-columns:260px minmax(0,1fr) 286px}
+ .ticketBar{padding-inline:15px}
+}
+@media(max-width:1010px){
+ :root{--gutter:30px;--rail:278px;--bar:68px}
+ .sidebar{display:none;position:fixed;inset:0 auto 0 0;z-index:8;box-shadow:var(--lift)}
+ .sidebar.open{display:flex}
+ header{gap:9px;padding-inline:16px}
+ #menu{display:inline-flex}
+ .brand{font-size:19px}
+ .mark{width:38px;height:38px}
+ #operator{display:flex;flex-direction:column}
+ #operator>*:not(#opNav){display:none}
+ #operator[data-tab="registry"] #registry,#operator[data-tab="inspect"] #inspect{display:block;flex:1}
+ #operator[data-tab="opView"] #opView{display:flex}
+ #opNav{display:flex;gap:5px;padding:5px 10px;border-bottom:1px solid var(--line);background:var(--paper)}
+ #opNav button{flex:1;font-size:14px;border-radius:10px;padding:8px;color:var(--muted)}
+ #opNav .on{background:var(--tint);color:var(--blue)}
+}
+@media(max-width:760px){
+ :root{--gutter:18px;--gap:11px;--bar:63px}
+ header{padding:0 12px;gap:4px}
+ header .divider,.user>span:not(.avatar),.user>.ico,#operatorHelp span{display:none}
+ #operatorHelp{width:39px;padding:0;min-height:39px;background:none;color:var(--blue)}
+ #operatorHelp .ico{width:21px;height:21px}
+ .user{padding:3px}
+ .avatar{width:34px;height:34px}
+ .square{width:36px;height:36px}
+ .brand{font-size:17px;gap:7px;letter-spacing:-.5px}
+ .brand .mark{width:34px;height:34px}
+ .dropdown{right:12px}
+ #home{padding:19px 0 15px}
+ .hero{min-height:180px;padding:22px;border-radius:21px}
+ .art{width:43%}
+ h1{font-size:clamp(24px,4.35vw,32px);letter-spacing:-.9px;line-height:1.16}
+ .greeting p{font-size:14px;margin-top:12px;max-width:55%}
+ .greeting p br{display:none}
+ .questions-title{margin:19px 0 11px}
+ .questions-title h2{font-size:19px;letter-spacing:-.48px}
+ #shuffle{font-size:13px;margin-right:-7px}
+ .suggestions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .prompt{padding:14px 15px;border-radius:16px;min-height:106px;gap:9px;font-size:15.5px}
+ .prompt>.ico{top:14px;right:14px;width:16px;height:16px}
+ .topic-art{width:39px;height:36px}
+ #dock{padding-bottom:max(env(safe-area-inset-bottom),13px)}
+ .composer{padding:9px 10px 9px 15px;border-radius:18px;gap:8px}
+ .composer textarea{font-size:16px}
+ .send{width:41px;height:41px;border-radius:13px}
+ .privacy{font-size:11.5px;margin:9px 4px 0;gap:6px}
+ .privacy .ico{width:14px;height:14px}
+ .line .avatar{display:none}
+ .message{max-width:94%}
+ .bubble{font-size:15px;padding:14px 16px}
+ #threadTop{padding:11px 15px;gap:7px}
+ #threadTop h2{font-size:16px}
+ #threadTop small{font-size:12px}
+ #messages{padding:19px 0 5px}
+ #opThread{padding:15px}
+}
+@media(max-width:540px){
+ :root{--gutter:15px;--gap:10px}
+ header{padding-inline:7px}
+ header .brand{font-size:15.5px;line-height:1.01}
+ .brand b{display:block}
+ #menu{width:32px}
+ .hero{min-height:166px;padding:20px 16px}
+ h1{font-size:clamp(20px,5.25vw,26px);letter-spacing:-.65px}
+ .greeting p{font-size:13.5px;line-height:1.4;max-width:58%;margin-top:10px}
+ .art{width:49%;right:-3%;bottom:1%;height:94%}
+ .questions-title{margin:15px 0 8px}
+ .questions-title h2{font-size:18px}
+ #shuffle{font-size:0;gap:0;padding:7px 10px}
+ #shuffle .ico{width:19px;height:19px}
+ .prompt{font-size:14.5px;padding:12px 13px;line-height:1.29;min-height:109px}
+ .topic-art{height:34px;width:37px}
+ .prompt span{max-width:none;min-height:2.58em;text-wrap:pretty}
+ .privacy{font-size:11px;align-items:flex-start;line-height:1.45}
+ .privacy .ico{margin-top:1px}
+ #dismissChat{font-size:13px;padding:8px}
+ #backToCitizen{font-size:14px;min-height:38px;padding:7px 10px}
+ #backToCitizen .ico{display:none}
+}
+@media(max-width:385px){
+ .hero{min-height:150px;padding:16px 13px}
+ .prompt{font-size:14px;min-height:101px;padding:10px 11px}
+ .prompt>.ico{right:10px;top:11px}
+ .greeting p{font-size:12.5px}
+}
+@media(max-width:540px) and (max-height:750px){
+ :root{--bar:56px;--gap:8px}
+ #home{padding:10px 0 7px}
+ .hero{min-height:120px;padding-block:13px}
+ .greeting p{font-size:12px;line-height:1.3;margin-top:8px}
+ .suggestions .prompt{min-height:86px;padding-block:9px;gap:6px}
+ .topic-art{height:28px;width:32px}
+ .questions-title{margin:8px 0 6px}
+ .privacy{margin-top:6px}
+ #dock{padding-block:4px 8px}
+}
+@media(max-width:350px){
+ .prompt{font-size:13px}
+ .prompt>.ico{display:none}
+ .greeting p{font-size:11.5px}
+ .hero{padding-inline:10px}
+ .art{right:-5%}
+ h1{font-size:18px}
+ .privacy{font-size:10px}
+}
+@media(max-width:350px) and (max-height:670px){
+ .suggestions .prompt{padding:9px 10px;justify-content:center;min-height:63px}
+ .suggestions .topic-art{display:none}
+ .suggestions .prompt span{min-height:0}
+}
+@media(max-height:540px){#dock{padding-bottom:7px}.composer textarea{max-height:68px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<!-- Inline icons from Lucide
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<svg aria-hidden="true" width="0" height="0" style="position:absolute;overflow:hidden" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="i-Menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol>
+<symbol id="i-Headset" viewBox="0 0 24 24"><path d="M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Zm0 0a9 9 0 1 1 18 0m0 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z"/><path d="M21 16v2a4 4 0 0 1-4 4h-5"/></symbol>
+<symbol id="i-ArrowLeft" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+<symbol id="i-Moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol>
+<symbol id="i-UserRound" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol>
+<symbol id="i-ChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-PanelsTopLeft" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></symbol>
+<symbol id="i-CircleHelp" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
+<symbol id="i-RotateCcw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+<symbol id="i-Plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="i-Search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+<symbol id="i-ArrowUpRight" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
+<symbol id="i-RefreshCw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<symbol id="i-ArrowUp" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+<symbol id="i-ShieldCheck" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-Sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+<symbol id="i-MessageSquare" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol>
+<symbol id="i-Clock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol>
+<symbol id="i-CircleCheck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-BookOpen" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+<symbol id="i-ThumbsDown" viewBox="0 0 24 24"><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/><path d="M17 14V2"/></symbol>
+<symbol id="i-ThumbsUp" viewBox="0 0 24 24"><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/><path d="M7 10v12"/></symbol>
+<symbol id="i-LoaderCircle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+<symbol id="i-Square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+</defs></svg>
+
+<svg aria-hidden="true" width="0" height="0" style="position:absolute;overflow:hidden" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <linearGradient id="brandBlue" x2=".28" y2="1"><stop stop-color="#348dff"/><stop offset="1" stop-color="#0956ef"/></linearGradient>
+ <linearGradient id="cBlue" x1="0" y1="0" x2=".45" y2="1"><stop stop-color="#5caaff"/><stop offset=".5" stop-color="#307dfa"/><stop offset="1" stop-color="#1158e9"/></linearGradient>
+ <linearGradient id="cLight" x2=".75" y2="1"><stop stop-color="#edf6ff"/><stop offset="1" stop-color="#abcfff"/></linearGradient>
+ <linearGradient id="cRed" x2="0" y2="1"><stop stop-color="#ff7880"/><stop offset="1" stop-color="#ef354b"/></linearGradient>
+ <symbol id="brand" viewBox="0 0 48 48">
+  <path fill="url(#cRed)" d="M37 15c5 0 9 4.7 9 10.2V42c0 1.8-2 2.7-3.4 1.6l-7.9-5.3H22c-5.9 0-10-4.1-10-10V15z"/>
+  <path stroke="var(--paper)" stroke-width="2.5" fill="url(#brandBlue)" d="M13 3.5h15.5c7.2 0 12.5 5.2 12.5 12.2v6.2C41 29 35.6 34 28.5 34H16.8L6.5 41.3C4 43 2 41.5 2 39V15.7C2 8.7 6.3 3.5 13 3.5Z"/>
+  <path stroke="white" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round" fill="none" d="m13.5 18.5 5.3 5.1L29 13.4"/>
+ </symbol>
+ <symbol id="pic-id" viewBox="0 0 54 48">
+  <g transform="rotate(-9 26 26)"><rect x="3" y="6" width="43" height="31" rx="6" fill="url(#cLight)"/><rect x="6" y="10" width="42" height="29" rx="6" fill="#91bdfb"/></g>
+  <rect x="5" y="12" width="46" height="31.5" rx="6.5" fill="url(#cBlue)"/>
+  <circle cx="18" cy="24" r="4.3" fill="#fff"/><path d="M10.8 35a7.3 5.9 0 0 1 14.6 0q0 1.2-1.6 1.2H12.4q-1.6 0-1.6-1.2" fill="white"/>
+  <path d="M31 24h13m-13 6h9" fill="none" stroke="#fff" stroke-width="2.7" stroke-linecap="round"/>
+ </symbol>
+ <symbol id="pic-study" viewBox="0 0 54 48">
+  <path fill="url(#cLight)" d="M10 19v13q17 17 34 0V19z"/>
+  <path fill="#9dc5ff" d="M10 19v7l17 8 17-8v-7z"/>
+  <path fill="url(#cBlue)" d="m2 16 23-11q2-1 4 0l23 11q2.6 1.5 0 3L29 30q-2 .9-4 0L2 19q-2.6-1.5 0-3"/>
+  <path stroke="#e8f4ff" stroke-width="1.8" fill="none" stroke-linejoin="round" d="m28 17 19 6v9"/>
+  <path fill="url(#cRed)" d="M44.7 34.7a2.3 2.3 0 1 1 4.6 0l1 5.5q0 1.2-1.3 1.2h-4q-1.3 0-1.3-1.2z"/>
+  <ellipse cx="27" cy="17.5" rx="3.3" ry="2.1" fill="#fff"/>
+ </symbol>
+ <symbol id="pic-doc" viewBox="0 0 54 48">
+  <rect x="10" y="4" width="30" height="39" rx="5" fill="url(#cLight)" transform="rotate(-12 25 24)"/>
+  <path d="M20 3h16l10 10v27q0 5-5 5H20q-5 0-5-5V8q0-5 5-5" fill="url(#cBlue)"/>
+  <path d="M36 3v6q0 4 4 4h6" fill="#acd4ff"/>
+  <path d="M22 18h10m-10 7h17m-17 7h13" stroke="white" stroke-width="2.8" stroke-linecap="round"/>
+ </symbol>
+ <symbol id="pic-wallet" viewBox="0 0 54 48">
+  <rect x="4" y="10" width="40" height="31" rx="6" fill="#1554c2"/>
+  <rect x="9" y="6" width="34" height="22" rx="4" transform="rotate(-10 26 17)" fill="url(#cLight)"/>
+  <path stroke="white" stroke-width="2.7" d="m13 13 22-4" stroke-linecap="round"/>
+  <path d="M4 15q1 3 6 3h33q5 0 5 5v15q0 5-5 5H10q-6 0-6-6z" fill="url(#cBlue)"/>
+  <rect x="33" y="24.5" width="18" height="12" rx="5" fill="#c6e1ff"/>
+  <circle cx="39" cy="30.5" r="2.2" fill="#206cf2"/>
+ </symbol>
+ <symbol id="pic-bell" viewBox="0 0 54 48">
+  <g transform="rotate(10 27 24)">
+   <circle cx="25" cy="37" r="7" fill="#9bc5ff"/>
+   <rect x="22" y="3" width="6" height="12" rx="3" fill="#3c85f5"/>
+   <path fill="url(#cBlue)" d="M8 37q-4 0-2-4c4-5 5-6 5-13a14 14 0 0 1 28 0c0 7 1 8 5 13q2 4-2 4z"/>
+   <path d="M17 20q0-5 5-7" fill="none" stroke="#95c7ff" stroke-width="3" stroke-linecap="round"/>
+  </g><circle cx="40" cy="11" r="8" fill="url(#cRed)" stroke="var(--paper)" stroke-width="2.5"/>
+ </symbol>
+ <symbol id="pic-user" viewBox="0 0 54 48">
+  <circle fill="url(#cBlue)" cx="22" cy="14" r="11"/>
+  <path fill="url(#cBlue)" d="M4 39c0-6 8-11 18-11s18 5 18 11q0 4-4 4H8q-4 0-4-4"/>
+  <path fill="url(#cLight)" stroke="var(--paper)" stroke-linejoin="round" stroke-width="1.5" d="M39 19q5 4 12 4v7q0 10-12 15-12-5-12-15v-7q7 0 12-4Z"/>
+  <path d="m34.5 32 3.1 3 6-7" fill="none" stroke="#2464e4" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+ </symbol>
+</defs>
+</svg>
+<div class="panel">
+<header>
+ <button id="menu" class="square" aria-label="История диалогов" data-do="menu"><svg class="ico" aria-hidden="true"><use href="#i-Menu"/></svg></button>
+ <button class="brand" data-do="home" aria-label="Налоговый помощник. На главную"><svg class="mark"><use href="#brand"/></svg><span>Налоговый <b>помощник</b></span></button>
+ <div class="grow"></div>
+ <button class="btn" id="operatorHelp" data-do="handoff" aria-label="Позвать оператора"><svg class="ico" aria-hidden="true"><use href="#i-Headset"/></svg><span>Позвать оператора</span></button>
+ <button class="btn" id="backToCitizen" data-do="citizen" hidden><svg class="ico" aria-hidden="true"><use href="#i-ArrowLeft"/></svg>К чату</button>
+ <button id="theme" class="square" data-do="theme" title="Тёмная тема" aria-label="Тёмная тема"><svg class="ico" aria-hidden="true"><use href="#i-Moon"/></svg></button>
+ <div class="divider"></div>
+ <button class="user" aria-label="Меню профиля" aria-expanded="false" aria-controls="profile" data-do="user"><span class="avatar"><svg class="ico" aria-hidden="true"><use href="#i-UserRound"/></svg></span><span id="who">Гость</span><svg class="ico" aria-hidden="true"><use href="#i-ChevronDown"/></svg></button>
+ <div class="dropdown" id="profile" hidden>
+  <div class="pop-text">Учебный макет. История диалогов хранится до обновления страницы.</div>
+  <button class="foot-btn" id="mode" data-do="operator"><svg class="ico" aria-hidden="true"><use href="#i-PanelsTopLeft"/></svg>Кабинет оператора</button>
+  <button class="foot-btn" data-do="about"><svg class="ico" aria-hidden="true"><use href="#i-CircleHelp"/></svg>О сервисе</button>
+  <button class="foot-btn" data-do="reset"><svg class="ico" aria-hidden="true"><use href="#i-RotateCcw"/></svg>Сбросить демо</button>
+ </div>
+</header>
+<div id="workspace" class="workspace">
+ <div data-do="hide" id="curtain" hidden></div>
+ <aside class="sidebar" id="sidebar" aria-label="Диалоги">
+   <button class="btn primary new-chat" data-do="new"><svg class="ico" aria-hidden="true"><use href="#i-Plus"/></svg>Новый диалог</button>
+   <div class="row history-top"><h2>История</h2><button class="square" id="searchToggle" data-do="search" aria-label="Поиск по истории"><svg class="ico" aria-hidden="true"><use href="#i-Search"/></svg></button></div>
+   <input type="search" id="search" placeholder="Поиск по диалогам" aria-label="Поиск по диалогам" hidden>
+   <nav id="history" aria-label="История диалогов"></nav>
+   <div class="side-foot">
+    <button class="foot-btn" data-do="about"><svg class="ico" aria-hidden="true"><use href="#i-CircleHelp"/></svg>О сервисе</button>
+    <button class="foot-btn" data-do="operator"><svg class="ico" aria-hidden="true"><use href="#i-PanelsTopLeft"/></svg>Кабинет оператора<svg class="ico" aria-hidden="true"><use href="#i-ArrowUpRight"/></svg></button>
+   </div>
+ </aside>
+ <main class="stage">
+  <div id="threadTop" hidden></div>
+  <div class="scroller" id="scroll">
+   <div id="home">
+    <div class="hero">
+     <div class="greeting">
+      <h1>Здравствуйте!<span>Чем могу помочь?</span></h1>
+      <p>Отвечу на вопросы о налогах и подскажу,<br> где найти нужный сервис ФНС.</p>
+     </div>
+     <svg class="art" viewBox="0 0 470 270" aria-hidden="true">
+      <defs>
+       <linearGradient id="wave" x2="1" y2=".7"><stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".6"/></linearGradient>
+       <radialGradient id="ceramic" cx=".35" cy=".2" r=".83"><stop stop-color="#fff"/><stop offset=".46" stop-color="#f8fcff"/><stop offset=".75" stop-color="#e4edff"/><stop offset=".92" stop-color="#bdcff6"/><stop offset="1" stop-color="#96b8f5"/></radialGradient>
+       <radialGradient id="shell" cx=".28" cy=".17" r=".9"><stop stop-color="white"/><stop offset=".45" stop-color="#f9fcff"/><stop offset=".74" stop-color="#e3eeff"/><stop offset="1" stop-color="#89acf1"/></radialGradient>
+       <linearGradient id="body" x1=".56" y1="0" x2=".28" y2="1"><stop stop-color="#b4cef8"/><stop offset=".26" stop-color="#e5eeff"/><stop offset=".5" stop-color="#fff"/><stop offset=".78" stop-color="#f1f7ff"/><stop offset="1" stop-color="#a8c9ff"/></linearGradient>
+       <linearGradient id="rim" x2=".2" y2="1"><stop stop-color="#90b5ef"/><stop offset=".67" stop-color="#d8eaff"/><stop offset="1" stop-color="#fff"/></linearGradient>
+       <linearGradient id="visor" x1=".15" y1="0" x2=".8" y2="1"><stop stop-color="#2766cc"/><stop offset=".25" stop-color="#154493"/><stop offset=".55" stop-color="#092b77"/><stop offset="1" stop-color="#194891"/></linearGradient>
+       <linearGradient id="glass" x2="1" y2=".5"><stop stop-color="#95dbff" stop-opacity=".54"/><stop offset="1" stop-color="#9abcff" stop-opacity="0"/></linearGradient>
+       <radialGradient id="armblue" cx=".38" cy=".2" r=".77"><stop stop-color="#6fbcff"/><stop offset=".44" stop-color="#3088ff"/><stop offset=".83" stop-color="#1762f2"/><stop offset="1" stop-color="#1746ba"/></radialGradient>
+       <radialGradient id="redball" cx=".29" cy=".18" r=".82"><stop stop-color="#ffb5ab"/><stop offset=".45" stop-color="#ff656a"/><stop offset=".85" stop-color="#f33553"/><stop offset="1" stop-color="#d52047"/></radialGradient>
+       <radialGradient id="shadow"><stop stop-color="#568ce5" stop-opacity=".38"/><stop offset="1" stop-color="#4288fc" stop-opacity="0"/></radialGradient>
+       <filter id="softshadow" filterUnits="objectBoundingBox" x="-60%" y="-70%" width="220%" height="260%"><feDropShadow dx="3" dy="8" stdDeviation="7" flood-color="#2360d0" flood-opacity=".22"/></filter>
+       <filter id="glow" x="-100%" y="-80%" width="300%" height="280%"><feGaussianBlur stdDeviation="4"/></filter>
+       <path id="star" d="M0-12C1-3 3-1 12 0 3 1 1 3 0 12-1 3-3 1-12 0-3-1-1-3 0-12"/>
+      </defs>
+      <path fill="url(#wave)" d="M-50 267C210 265 163 46 558-13L850-58V470H-50Z" opacity=".66"/>
+      <path d="M-230 437C157 151 316 313 574 63L740-105" fill="none" stroke="url(#wave)" stroke-width="76"/>
+      <g fill="none" stroke="#fff" stroke-opacity=".52">
+       <path d="M-65 316C160 296 176 42 585-2L794-26"/><path d="M-124 383C297 215 396 213 566 13L782-216"/>
+       <ellipse cx="273" cy="145" rx="211" ry="64" transform="rotate(-19 273 145)" stroke-width="1.5"/>
+      </g>
+      <ellipse cx="261" cy="247" rx="101" ry="15" fill="url(#shadow)"/>
+      <g fill="#fff">
+       <use href="#star" transform="translate(152 44) scale(1.05)"/>
+       <use href="#star" transform="translate(394 97) scale(1.22)"/>
+       <use href="#star" transform="translate(412 84) scale(.43)"/>
+       <use href="#star" transform="translate(133 210) scale(.65)"/>
+       <circle cx="156" cy="165" r="3.5"/><circle cx="359" cy="34" r="3"/><circle cx="425" cy="196" r="3"/>
+      </g>
+      <g fill="#5297fa"><use href="#star" transform="translate(119 63) scale(.52)"/><use href="#star" transform="translate(382 218) scale(.8)"/></g>
+      <g transform="translate(106 117) rotate(-17)" filter="url(#softshadow)">
+       <rect x="-26" y="-25" width="54" height="54" rx="16" fill="#6ba6fa"/>
+       <rect x="-28" y="-29" width="54" height="54" rx="16" fill="url(#ceramic)" stroke="#fff" stroke-width="1.5"/>
+       <g stroke="url(#cBlue)" stroke-width="4.25" fill="none"><path d="M-12 10 10-13" stroke-linecap="round"/><circle cx="-10" cy="-11" r="4.5"/><circle cx="8" cy="8" r="4.5"/></g>
+      </g>
+      <g transform="translate(397 52) rotate(13)" filter="url(#softshadow)">
+       <path fill="#196bea" d="M-18-14h32q7 0 7 8v14q0 8-7 8H-4l-10 8v-8q-8 0-8-8V-6q0-8 4-8Z"/>
+       <path fill="url(#cBlue)" d="M-16-18h30q8 0 8 8V5q0 8-8 8H-4l-10 8v-8q-10 0-10-8v-15q0-8 8-8Z"/>
+       <path d="M-12-6H9M-12 1H3" stroke="#fff" stroke-linecap="round" stroke-width="3.5"/>
+      </g>
+      <!-- Корпус и руки помощника -->
+      <g filter="url(#softshadow)">
+       <g transform="rotate(32 193 183)">
+        <rect x="177" y="152" width="32" height="65" rx="16" fill="url(#armblue)"/>
+        <rect x="176" y="162" width="34" height="61" rx="17" fill="url(#shell)"/>
+        <path d="M182 201v-17q0-10 6-14" stroke="#fff" stroke-width="2.5" stroke-linecap="round" opacity=".8" fill="none"/>
+       </g>
+       <path fill="url(#armblue)" d="M303 153q14-7 21 5c12 29 24 11 27 3l20 9c-9 33-46 43-65 17z"/>
+       <g class="hand">
+        <path fill="url(#shell)" d="M337 162q-3-9-8-14-6-8 1-12 6-3 13 6l-2-22q-1-11 7-11 7-1 8 11l1 11 5-18q3-9 10-7 7 2 4 12l-4 18 7-10q6-8 12-3 5 4 0 13l-12 23q-4 15-15 19-17 6-27-16Z"/>
+        <path d="M344 144q14 5 11 19" fill="none" stroke="#c0d5f8" stroke-linecap="round" stroke-width="3"/>
+        <path d="M339 166q12 14 31 5l-3 10q-16 11-31-5z" fill="url(#armblue)"/>
+       </g>
+       <path d="M203 157C213 132 295 130 310 153 325 184 297 236 256 236S189 187 203 157Z" fill="url(#body)"/>
+       <path d="M215 207Q257 230 301 206Q286 234 256 235T215 207" fill="url(#cBlue)"/>
+       <path d="M212 198Q256 225 304 197" fill="none" stroke="white" opacity=".8" stroke-width="2"/>
+       <g transform="translate(246 185) rotate(-3)">
+        <circle r="13.5" fill="#eff6ff" stroke="white" stroke-width="2"/>
+        <path d="M-6 0-1 5 7-5" fill="none" stroke="url(#cBlue)" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+       </g>
+       <g transform="rotate(-6 255 103)">
+        <path d="M267 61l7-29" stroke="#4c8ae7" stroke-width="6" stroke-linecap="round"/>
+        <circle cx="275" cy="28" r="10.5" fill="url(#redball)"/>
+        <rect x="161" y="78" width="37" height="50" rx="18.5" fill="url(#armblue)"/>
+        <path d="M167 92q-4 16 1 22" fill="none" stroke="#82c7ff" stroke-width="2.5" stroke-linecap="round"/>
+        <rect x="176" y="46" width="167" height="119" rx="52" fill="url(#ceramic)"/>
+        <path d="M196 63Q210 50 236 50h43q23 0 32 9" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+        <rect x="185" y="65" width="134" height="84" rx="37" fill="url(#rim)"/>
+        <rect x="188" y="69" width="128" height="77" rx="34" fill="url(#visor)"/>
+        <path fill="url(#glass)" d="M191 104q0-32 35-32h42q-40 7-59 35-18 25-18-3Z"/>
+        <g fill="#45e3ff" filter="url(#glow)"><rect x="216" y="93" width="13" height="22" rx="6.5"/><rect x="270" y="93" width="13" height="22" rx="6.5"/></g>
+        <g fill="#abf7ff"><rect x="217" y="93" width="11" height="21" rx="5.5"/><rect x="271" y="93" width="11" height="21" rx="5.5"/></g>
+        <path d="M238 119q10 13 22 0" fill="none" stroke="#bcfaff" stroke-width="4" stroke-linecap="round"/>
+        <rect x="329" y="82" width="27" height="50" rx="13.5" fill="url(#armblue)"/>
+        <rect x="340" y="87" width="17" height="40" rx="8.5" fill="url(#cBlue)"/>
+        <rect x="349" y="98" width="3.6" height="17" rx="1.8" fill="#c6e7ff"/>
+       </g>
+      </g>
+     </svg>
+    </div>
+    <div class="row questions-title"><h2>Популярные вопросы</h2><button id="shuffle" class="light-btn" data-do="shuffle" aria-label="Другие вопросы"><svg class="ico" aria-hidden="true"><use href="#i-RefreshCw"/></svg>Другие вопросы</button></div>
+    <div class="suggestions" id="suggestions"></div>
+   </div>
+   <div id="messages" role="log" aria-live="polite" hidden></div>
+  </div>
+  <div id="dock">
+   <form class="composer" id="ask">
+    <textarea id="question" autocomplete="off" placeholder="Задайте вопрос о налогах" aria-label="Ваш вопрос" rows="1" maxlength="1500"></textarea>
+    <button class="send" type="submit" title="Отправить" aria-label="Отправить"><svg class="ico" aria-hidden="true"><use href="#i-ArrowUp"/></svg></button>
+   </form>
+   <div id="closed" hidden><span>Диалог завершён</span><button class="btn small" data-do="new">Новый диалог</button></div>
+   <p class="privacy"><svg class="ico" aria-hidden="true"><use href="#i-ShieldCheck"/></svg><span>Не указывайте персональные данные. Учебный чат не регистрирует обращения в ФНС.</span></p>
+  </div>
+ </main>
+</div>
+<main id="operator" hidden data-tab="registry">
+ <nav id="opNav" aria-label="Разделы оператора"><button data-do="tab" data-v="registry">Обращения</button><button data-do="tab" data-v="opView">Диалог</button><button data-do="tab" data-v="inspect">Разбор</button></nav>
+ <section id="registry">
+   <h2>Обращения</h2><div class="seg" id="filters"></div>
+   <input type="search" id="requestSearch" aria-label="Поиск по обращениям" placeholder="Номер или тема">
+   <div id="tickets"></div>
+ </section>
+ <section class="stage" id="opView">
+   <div class="ticketBar" id="ticketBar"></div>
+   <div id="opThread" role="log" class="scroller"></div>
+   <div id="opCompose"></div>
+ </section>
+ <aside id="inspect" aria-label="Разбор обращения"></aside>
+</main>
+</div>
+<dialog id="dialog" aria-labelledby="modalHeading"><h2 id="modalHeading"></h2><p></p><div class="actions row"><button class="btn" data-do="dismiss">Отмена</button><button class="btn primary" id="confirm">Понятно</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const icon=name=>`<svg class="ico" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const mark='<svg class="mark" aria-hidden="true"><use href="#brand"/></svg>';
+const sources={
+ id:['Узнать ИНН','https://service.nalog.ru/inn.do'],
+ study:['Вычет за обучение','https://www.nalog.gov.ru/rn77/taxation/taxes/ndfl/nalog_vichet/soc_nv/soc_nv_ob/'],
+ doc:['Подача декларации 3-НДФЛ','https://www.nalog.gov.ru/rn77/fl/pay_taxes/income/pay_taxes/'],
+ wallet:['Уплата налогов и пошлин','https://service.nalog.ru/payment/'],
+ bell:['Налоговое уведомление','https://www.nalog.gov.ru/nu/'],
+ user:['Доступ в личный кабинет','https://www.nalog.gov.ru/rn77/fl/interest/lk-account/']
+};
+const answerSources={doc:['doc','user']};
+const examples=[
+ [['id','Как узнать свой ИНН?'],['study','Как получить вычет за обучение?'],['doc','Как подать 3‑НДФЛ онлайн?'],
+  ['wallet','Как заплатить налоги онлайн?'],['bell','Где найти налоговое уведомление?'],['user','Как войти в личный кабинет?']],
+ [['user','Не могу войти в личный кабинет'],['doc','Где заполнить 3-НДФЛ онлайн?'],['wallet','Почему не пришёл возврат налога?'],
+  ['study','Какие документы нужны для вычета?'],['id','Где проверить свой ИНН?'],['bell','Не пришло уведомление. Что делать?']]
+];
+const answers={
+ id:'Узнать свой ИНН можно на сайте ФНС.\n\n1. Откройте сервис «Узнать ИНН» по ссылке ниже.\n2. Ознакомьтесь с условиями и заполните форму на сайте ФНС.\n3. Отправьте запрос и дождитесь результата.\n\nПаспортные данные в этот чат присылать не нужно.',
+ study:'Откройте памятку о вычете за обучение на сайте ФНС. Выберите раздел с расходами за нужный год и проверьте список подтверждающих документов для вашего случая.',
+ doc:'Заполнить и отправить декларацию 3-НДФЛ можно через личный кабинет налогоплательщика.\n\nПодготовьте сведения о доходах и подтверждающие документы. В кабинете выберите подачу декларации и следуйте подсказкам сервиса.',
+ wallet:'Для оплаты перейдите в сервис ФНС «Уплата налогов и пошлин» и выберите раздел для физических лиц. Если у вас есть уведомление с уникальным идентификатором начисления, выберите «Уплата по УИН».',
+ bell:'Проверьте раздел с сообщениями в личном кабинете налогоплательщика. Если уведомления там нет, откройте памятку ФНС по ссылке ниже.',
+ user:'Откройте личный кабинет физического лица на сайте ФНС и выберите удобный способ входа. Способы получения доступа перечислены в инструкции ФНС.\n\nНе отправляйте в чат пароли и коды подтверждения.'
+};
+const titles={id:'Как узнать свой ИНН',study:'Вычет за обучение',doc:'Подача декларации 3-НДФЛ',wallet:'Уплата налогов онлайн',bell:'Налоговое уведомление',user:'Вход в личный кабинет'};
+const categories=['Расчёты и возвраты','Личный кабинет','Налоговые вычеты','НДФЛ и декларации','ИНН и налоговый учёт','Имущественные налоги','Обращения граждан'];
+const recipients=['Расчёты с бюджетом','Техническая поддержка','Отдел налоговых вычетов','Декларирование доходов','Учёт физических лиц','Имущественные налоги','Первая линия'];
+const levels=['Срочный','Повышенный','Обычный'];
+const states={chat:'Чат с помощником',question:'Нужно уточнение',waiting:'Ожидает оператора',active:'Оператор подключён',closed:'Диалог завершён'};
+const threads=[];
+let current=null, counter=1050, variant=0, selected=null, filter='waiting', toastTimer, operatorMode=false;
+function make(id,title,day=0){
+ return {id,title,day,log:[],state:'chat',text:'',category:6,recipient:6,level:2,opText:'',draft:'',reason:'Гражданин попросил подключить специалиста.'};
+}
+function example(id,k,title,q,day){
+ const c=make(id,title,day);
+ c.log=[{role:'me',text:q},{role:'bot',text:answers[k],ref:k}];
+ c.category=c.recipient=({id:4,study:2,doc:3,wallet:0,bell:5,user:1})[k];
+ c.ref=k;c.draft=answers[k]; c.reason='Справочный вопрос. Помощник уже отправил ответ со ссылкой на источник.';
+ threads.push(c);
+}
+example(1047,'study','Вычет за обучение','Как получить налоговый вычет за своё обучение?',0);
+example(1046,'bell','Налоговое уведомление','Куда приходит налоговое уведомление?',0);
+example(1045,'doc','Декларация 3-НДФЛ','Как подать декларацию 3‑НДФЛ?',1);
+example(1044,'user','Доступ в личный кабинет','Как войти в личный кабинет?',1);
+example(1041,'id','Как узнать свой ИНН','Как узнать свой ИНН?',2);
+example(1040,'wallet','Налог на квартиру','Как заплатить налог на квартиру онлайн?',2);
+function caseData(c,key){
+ if(!key&&c.log.some(m=>m.ref)){
+   const prev=[...c.log].reverse().find(m=>m.ref);
+   c.ref=prev.ref;c.draft=prev.text;c.reason='После рекомендации помощника гражданин попросил подключить специалиста.';
+   return;
+ }
+ c.draft='';c.ref=null;c.level=2;if(key)c.category=c.recipient=6;
+ c.reason='Гражданин попросил подключить специалиста.';
+ if(key==='risk'){
+   c.category=c.recipient=1;c.level=0;
+   c.reason='В личном кабинете видны чужие данные. Нужна проверка специалистом.';
+   c.draft='Пожалуйста, не открывайте и не пересылайте чужие документы. Не отправляйте в чат снимки экрана. Подскажите, в каком разделе вы заметили проблему?';
+ }else if(key==='refund'){
+   c.category=c.recipient=0;
+   c.reason='Чтобы выяснить причину задержки, нужна проверка конкретного заявления.';
+   c.ref='user';c.draft='Понимаю, что вы ждёте возврата. В этом чате у меня нет доступа к вашему заявлению. Предлагаю начать с проверки сообщений в личном кабинете ФНС. Видите ли вы уведомление по заявлению?';
+ }else if(key==='access'){
+   c.category=c.recipient=1;c.level=1;c.ref='user';
+   c.reason='Срок подачи близок, гражданин не может войти в кабинет.';
+   c.draft='Подскажите, на каком этапе возникает ошибка входа. Не отправляйте пароль или коды подтверждения. Можно также проверить другие способы входа в инструкции ФНС.';
+ }
+}
+function ticket(id,title,q,key){
+ const c=make(id,title);
+ caseData(c,key);c.state='waiting';c.private=true;c.sent=true;
+ c.log=[{role:'me',text:q},{role:'bot',text:'Здесь нужна помощь специалиста. Передаю вопрос вместе с историей переписки.'}];
+ return c;
+}
+const demoTickets=[
+ ticket(1049,'Чужие данные в кабинете','В моём личном кабинете появились документы другого человека. Что делать?','risk'),
+ ticket(1048,'Ошибка при отправке 3-НДФЛ','Сегодня последний день подачи декларации, но я не могу войти в кабинет. Другой способ входа тоже не помог.','access'),
+ ticket(1042,'Задержка возврата налога','Я подал заявление два месяца назад. Почему деньги до сих пор не поступили?','refund')
+];
+const byId=id=>[...threads,...demoTickets].find(c=>c.id===Number(id));
+function toast(text){
+ $('toast').textContent=text;$('toast').hidden=false;
+ clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2900);
+}
+function modal(title,text,action,accept){
+ const dialog=$('dialog'); $('modalHeading').textContent=title;dialog.querySelector('p').textContent=text;
+ $('confirm').textContent=action||'Понятно';dialog.querySelector('[data-do="dismiss"]').hidden=!accept;
+ $('confirm').onclick=()=>{dialog.close();if(accept)accept()};
+ dialog.showModal();
+}
+function showMenu(open){
+ $('sidebar').classList.toggle('open',open);$('curtain').hidden=!open;
+ $('menu').setAttribute('aria-expanded',String(open));
+}
+function closeProfile(){
+ $('profile').hidden=true;document.querySelector('.user').setAttribute('aria-expanded','false');
+}
+function populate(){
+ $('suggestions').innerHTML=examples[variant].map(([key,q],idx)=>`<button class="prompt" data-do="prompt" data-v="${idx}"><svg class="topic-art" aria-hidden="true"><use href="#pic-${key}"/></svg>${icon('ArrowUpRight')}<span>${esc(q)}</span></button>`).join('');
+}
+function historyList(){
+ const q=$('search').value.toLowerCase().trim();
+ $('history').innerHTML=['Сегодня','Вчера','Последние 7 дней'].map((day,n)=>{
+  const list=threads.filter(c=>c.day===n&&c.title.toLowerCase().includes(q));
+  return list.length?`<div class="stamp">${day}</div>`+list.map(c=>
+   `<button data-do="open" data-v="${c.id}" class="hist ${current===c?'active':''}" title="${esc(c.title)} · ${states[c.state]}">${icon(c.state==='waiting'?'Clock3':c.state==='active'?'Headset':c.state==='closed'?'CircleCheck':'MessageSquare')}<span class="ellipsis">${esc(c.title)}</span>${c.unread?'<i aria-label="Новый ответ"></i>':''}</button>`).join(''):'';
+ }).join('')||'<p class="empty">Диалогов не найдено</p>';
+}
+function source(key){
+ if(!key || !sources[key])return '';
+ const refs=answerSources[key] || [key];
+ const links=refs.map(ref=>{
+  const [title,url]=sources[ref];
+  return `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Откроется в новой вкладке">${icon('BookOpen')}<span>ФНС России · ${esc(title)}</span>${icon('ArrowUpRight')}</a></li>`;
+ }).join('');
+ return `<div class="source"><div class="source-label">Источники</div><ul>${links}</ul></div>`;
+}
+function message(m,n,c,op=false){
+ if(m.role==='note') return `<div class="note">${esc(m.text)}</div>`;
+ const authored=m.role==='me',bot=m.role==='bot',mine=op?m.role==='operator':authored;
+ const name=bot?'Налоговый помощник':authored?'Гражданин':'Оператор · Анна';
+ const feedback=m.ref&&!op&&c.state!=='closed'?`<div class="vote">${['Помогло','Не помогло'].map((v,a)=>`<button class="light-btn ${m.vote===a?'selected':''}" data-do="rate" data-v="${n},${a}" aria-pressed="${m.vote===a}">${icon(a?'ThumbsDown':'ThumbsUp')}${v}</button>`).join('')}</div>`:'';
+ const choices=!op&&n===c.log.length-1&&!c.pending&&['chat','question'].includes(c.state)&&m.chips?
+ `<div class="chips">${m.chips.map((v,i)=>`<button class="btn small" data-do="choice" data-v="${i}">${esc(v)}</button>`).join('')}</div>`:'';
+ return `<div class="line ${mine?'me':authored?'visitor':''}">
+  ${!mine&&!op?`<div class="avatar">${bot?mark:icon('Headset')}</div>`:''}
+  <div class="message">${mine?'':`<div class="speaker">${name}</div>`}
+   <div class="bubble">${esc(m.text)}${source(m.ref)}</div>${feedback}${choices}
+  </div></div>`;
+}
+function adjust(el){if(!el)return;el.style.height='auto';el.style.height=Math.min(el.scrollHeight+1,124)+'px'}
+function renderChat(scroll=true){
+ historyList();
+ const c=current,ended=c?.state==='closed',busy=c?.pending;
+ $('home').hidden=!!c;$('messages').hidden=$('threadTop').hidden=!c;
+ $('ask').hidden=!!ended;$('closed').hidden=!ended;$('operatorHelp').hidden=!!ended||c?.state==='active'||c?.state==='waiting';
+ $('question').placeholder=c?.state==='active'?'Напишите оператору':c?'Введите сообщение':'Задайте вопрос о налогах';
+ const send=$('ask').querySelector('.send');
+ send.innerHTML=icon(busy?'Square':'ArrowUp');send.title=busy?'Остановить':'Отправить';send.setAttribute('aria-label',send.title);
+ if(c){
+  $('threadTop').innerHTML=`<div class="grow"><h2 class="ellipsis">${esc(c.title)}</h2><small>${states[c.state]}${c.sent?' · № '+c.id:''}</small></div>${ended?'':'<button class="light-btn" data-do="end" id="dismissChat">Завершить</button>'}`;
+  $('messages').innerHTML=c.log.map((m,n)=>message(m,n,c)).join('')+(busy?`<div class="loading">${icon('LoaderCircle')}Подбираю ответ…</div>`:'');
+ }
+ if(scroll)$('scroll').scrollTop=c?$('scroll').scrollHeight:0;
+}
+let homeText='';
+function showThread(c){
+ showMenu(false);current=c;
+ if(c)c.unread=false;
+ $('question').value=c?c.text:homeText;
+ renderChat();adjust($('question'));
+}
+function newThread(title){
+ const c=make(++counter,title);threads.unshift(c);current=c;homeText='';
+ $('search').value='';$('question').value='';adjust($('question'));return c;
+}
+function stop(c){if(c){clearTimeout(c.pending);c.pending=0}}
+function transfer(c,key){
+ if(c.sent||c.state==='closed')return;
+ stop(c);caseData(c,key);c.state='waiting';c.sent=true;
+ if(key==='risk')c.log.push({role:'bot',text:'Не присылайте чужие документы. Передаю вопрос специалисту технической поддержки.'});
+ if(key==='refund')c.log.push({role:'bot',text:'Для проверки понадобится информация о конкретном заявлении. Передаю вопрос оператору, который поможет выбрать следующий шаг.'});
+ c.log.push({role:'note',text:`Обращение № ${c.id} в демо-очереди. Ожидается оператор.`});
+ selected=c;
+}
+function answer(c,q,key){
+ const s=q.toLowerCase();
+ c.state='chat';
+ if(/оператор|человек|специалист/.test(s)){transfer(c);return}
+ if(/чуж|другого человека|взлом/.test(s)){transfer(c,'risk');return}
+ if(/возврат|плат[её]ж не|не пришли деньги|задержк|не поступил/.test(s)){transfer(c,'refund');return}
+ if(/(сегодня|завтра)/.test(s)&&/войти|ошибка/.test(s)){transfer(c,'access');return}
+ if(!key){
+  if(/инн/.test(s))key='id';
+  else if(/уч[её]|образован|вычет|за себя|за реб[её]нка/.test(s))key='study';
+  else if(/декларац|ндфл/.test(s))key='doc';
+  else if(/уведомле/.test(s))key='bell';
+  else if(/кабинет|войти|доступ/.test(s))key='user';
+  else if(/плат|оплат/.test(s))key='wallet';
+ }
+ if(key==='study'&&!/за себя|за реб[её]нка|сво[её]/.test(s)){
+  c.category=c.recipient=2;c.state='question';
+  c.log.push(/обуч|уч[её]б|образован/.test(s)?
+   {role:'bot',text:'Чьё обучение вы оплатили? От этого зависит, какие документы понадобятся.',chips:['За себя','За ребёнка','Позвать оператора']}:
+   {role:'bot',text:'Уточните, о каком вычете идёт речь. В макете можно посмотреть пример с вычетом за обучение.',chips:['Вычет за обучение','Позвать оператора']});
+ }else if(key){
+  c.log.push({role:'bot',text:answers[key],ref:key});
+  c.ref=key;c.draft=answers[key];c.category=c.recipient=({id:4,study:2,doc:3,wallet:0,bell:5,user:1})[key];
+  c.reason='Помощник отправил ответ со ссылкой на источник.';
+ }else{
+  c.log.push({role:'bot',text:'В демоверсии есть несколько готовых примеров. Выберите вопрос ниже или попробуйте передать обращение оператору.',chips:['Как узнать ИНН?','Как подать 3-НДФЛ?','Позвать оператора']});
+ }
+}
+function send(text,key){
+ const q=text.trim();if(!q){$('question').focus();return}
+ if(current?.pending||current?.state==='closed')return;
+ const cleaned=q.replace(/\d(?:[\s()-]*\d){9,}/g,'[данные скрыты]');
+ const c=current||newThread(key&&variant===0?titles[key]:cleaned.slice(0,55));
+ c.text='';$('question').value='';adjust($('question'));
+ c.log.push({role:'me',text:cleaned});
+ if(!['waiting','active'].includes(c.state)){
+  c.pending=setTimeout(()=>{
+   stop(c);answer(c,cleaned,key);
+   if(current===c&&!operatorMode)renderChat();else{c.unread=true;historyList()}
+  },480);
+ }
+ renderChat();
+}
+
+function setTab(tab){
+ $('operator').dataset.tab=tab;
+ for(const el of $('opNav').children)el.classList.toggle('on',el.dataset.v===tab);
+}
+function getQueue(){
+ const q=$('requestSearch').value.toLowerCase().trim();
+ return [...demoTickets,...threads].filter(c=>(filter==='all'||filter===c.state)&&
+   (c.title+' №'+c.id+' '+categories[c.category]).toLowerCase().includes(q)).sort((a,b)=>filter==='all'?b.id-a.id:a.level-b.level||a.id-b.id);
+}
+function listTickets(){
+ const list=getQueue();
+ $('filters').innerHTML=[['waiting','Очередь'],['active','В работе'],['all','Реестр']].map(([f,v])=>`<button data-do="filter" data-v="${f}" class="${f===filter?'on':''}">${v}</button>`).join('');
+ $('tickets').innerHTML=list.map(c=>`<button class="ticket ${selected===c?'current':''}" data-do="ticket" data-v="${c.id}">
+  <span class="row"><small>№ ${c.id}</small><span class="tag ${['urgent','','normal'][c.level]}">${levels[c.level]}</span></span>
+  <strong>${esc(c.title)}</strong><small>${filter==='all'?states[c.state]:recipients[c.recipient]}</small></button>`).join('')||'<p class="empty">Нет обращений</p>';
+}
+function selector(label,key,list,c){
+ const canEdit=c.state==='active';
+ return `<label for="field-${key}">${label}</label><select data-key="${key}" id="field-${key}" ${canEdit?'':'disabled'}>${list.map((v,i)=>`<option value="${i}" ${c[key]===i?'selected':''}>${v}</option>`).join('')}</select>`;
+}
+function renderOperator(){
+ const list=getQueue();if(!list.includes(selected))selected=list[0]||null;
+ listTickets();const c=selected;
+ if(!c){
+  $('ticketBar').innerHTML='<h2>Диалог</h2>';
+  $('opThread').innerHTML='<p class="empty">Выберите обращение в другом разделе</p>';
+  $('opCompose').innerHTML=$('inspect').innerHTML='';return;
+ }
+ const canEdit=c.state==='active';
+ const action=c.state==='waiting'?'<button class="btn primary small" data-do="claim">Взять в работу</button>':canEdit?'<button class="btn small" data-do="resolve">Завершить</button>':'';
+ $('ticketBar').innerHTML=`<div class="grow"><h2 class="ellipsis">Обращение № ${c.id}</h2><small>${states[c.state]}</small></div>${action}`;
+ $('opThread').innerHTML=c.log.map((m,i)=>message(m,i,c,true)).join('');$('opThread').scrollTop=$('opThread').scrollHeight;
+ $('opCompose').innerHTML=canEdit?`<form class="composer" id="reply"><textarea id="opText" rows="1" maxlength="1600" placeholder="Напишите ответ" aria-label="Ответ оператора">${esc(c.opText)}</textarea><button type="submit" class="send" aria-label="Отправить ответ">${icon('ArrowUp')}</button></form>`:`<small>${c.state==='waiting'?'Чтобы ответить, возьмите обращение в работу.':'Доступно для просмотра'}</small>`;
+ adjust($('opText'));
+ $('inspect').innerHTML=`<h2>Разбор обращения</h2>
+  ${selector('Категория','category',categories,c)}
+  ${selector('Приоритет','level',levels,c)}
+  ${selector('Адресат','recipient',recipients,c)}
+  <div class="why"><b>${c.sent?'Причина передачи':'Решение помощника'}</b>${esc(c.reason)}</div>
+  <h3>Черновик ответа</h3>
+  <label for="draft">${c.draft?'Проверьте текст перед отправкой':'Нет готового ответа. Напишите свой текст.'}</label>
+  <textarea id="draft" rows="6" maxlength="1600" ${canEdit?'':'readonly'}>${esc(c.draft)}</textarea>
+  ${source(c.ref)}
+  ${canEdit?'<button class="btn" data-do="insert">Вставить в ответ</button>':''}`;
+}
+function switchMode(isOperator){
+ closeProfile();showMenu(false);$('toast').hidden=true;operatorMode=isOperator;
+ $('workspace').hidden=isOperator;$('operator').hidden=!isOperator;
+ $('operatorHelp').hidden=isOperator;$('backToCitizen').hidden=!isOperator;$('menu').hidden=isOperator;
+ $('who').textContent=isOperator?'Анна':'Гость';
+ $('mode').dataset.do=isOperator?'citizen':'operator';
+ $('mode').innerHTML=isOperator?icon('MessageSquare')+'Чат гражданина':icon('PanelsTopLeft')+'Кабинет оператора';
+ if(isOperator){
+  $('requestSearch').value='';
+  if(current?.sent&&current.state!=='closed')selected=current;
+  filter=selected?.state==='active'?'active':'waiting';
+  setTab('registry');renderOperator();
+ }else{
+  showThread(current);
+ }
+}
+function resolve(c){
+ stop(c);c.state='closed';c.log.push({role:'note',text:'Диалог завершён'});
+ if(operatorMode){filter='all';$('requestSearch').value='';renderOperator();toast('Обращение завершено')}else renderChat();
+}
+function handleAction(action,v,b){
+ switch(action){
+ case 'menu': showMenu(true);break;
+ case 'hide': showMenu(false);break;
+ case 'theme':{
+  const dark=document.documentElement.classList.toggle('dark');
+  b.innerHTML=icon(dark?'Sun':'Moon');b.title=dark?'Светлая тема':'Тёмная тема';b.setAttribute('aria-label',b.title);break;
+ }
+ case 'user':$('profile').hidden=!$('profile').hidden;b.setAttribute('aria-expanded',String(!$('profile').hidden));break;
+ case 'search':{
+   const search=$('search');search.hidden=!search.hidden;search.value='';historyList();if(!search.hidden)search.focus();break;
+ }
+ case 'about':
+  modal('О сервисе','Налоговый помощник — учебный макет для физических лиц. Ответы подготовлены заранее. Передача оператору имитируется в этой вкладке. Сообщения не отправляются в ФНС. Для проверки используйте вымышленные данные.');break;
+ case 'reset':modal('Сбросить демо?','Созданные в этой вкладке диалоги и правки будут удалены.','Сбросить',()=>location.reload());break;
+ case 'new':
+ case 'home':
+  if(operatorMode){switchMode(false);break}
+  $('search').hidden=true;$('search').value='';homeText='';showThread(null);if(innerWidth>760)$('question').focus();break;
+ case 'open':showThread(byId(v));break;
+ case 'prompt':{const [key,q]=examples[variant][Number(v)];send(q,key);break}
+ case 'choice':send(current.log[current.log.length-1].chips[Number(v)]);break;
+ case 'shuffle':variant=1-variant;populate();break;
+ case 'rate':{
+   const [idx,rate]=v.split(',').map(Number),m=current.log[idx];m.vote=rate;
+   if(rate===1&&!current.sent) m.chips=['Позвать оператора'];
+   else delete m.chips;
+   renderChat(false);toast(rate===0?'Спасибо за отзыв!':'Спасибо за отзыв. Можно позвать оператора.');break;
+ }
+ case 'handoff':{
+   const c=current||newThread('Разговор с оператором');
+   if(!c.log.length)c.log.push({role:'me',text:'Хочу поговорить с оператором.'});
+   transfer(c);renderChat();break;
+ }
+ case 'end':{
+   const c=current;modal('Завершить диалог?',c.state==='waiting'?'Ожидание оператора будет отменено. История сохранится до обновления страницы.':'Переписку можно будет прочитать в истории до обновления страницы.','Завершить',()=>resolve(c));break;
+ }
+ case 'operator':switchMode(true);break;
+ case 'citizen':switchMode(false);break;
+ case 'tab':setTab(v);if(v==='opView')adjust($('opText'));break;
+ case 'filter':filter=v;selected=null;$('requestSearch').value='';renderOperator();break;
+ case 'ticket':selected=byId(v);setTab('opView');renderOperator();break;
+ case 'claim':
+  if(selected?.state!=='waiting')break;
+  selected.state='active';selected.log.push({role:'note',text:'К диалогу подключилась Анна, оператор учебного сервиса.'});
+  filter='active';renderOperator();toast('Обращение в работе');break;
+ case 'insert':
+  if(!$('draft').value.trim()){toast('Сначала напишите черновик');break}
+  selected.opText=$('draft').value;setTab('opView');renderOperator();$('opText').focus();break;
+ case 'resolve':modal('Завершить обращение?','Диалог останется в реестре. После завершения отправить новое сообщение в этот чат не получится.','Завершить',()=>resolve(selected));break;
+ case 'dismiss':$('dialog').close();break;
+ }
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-do]');
+ if(!e.target.closest('.user'))closeProfile();
+ if(b)handleAction(b.dataset.do,b.dataset.v,b);
+});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){closeProfile();showMenu(false)}
+ if(e.target.matches('form textarea')&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+  e.preventDefault();e.target.form.requestSubmit();
+ }
+});
+$('ask').onsubmit=e=>{
+ e.preventDefault();
+ if(current?.pending){
+  stop(current);current.log.push({role:'note',text:'Подготовка ответа остановлена'});renderChat();return;
+ }
+ send($('question').value);
+};
+$('opCompose').onsubmit=e=>{
+ e.preventDefault();const c=selected,q=c?.opText.trim();
+ if(c?.state!=='active'||!q){$('opText')?.focus();return}
+ c.log.push({role:'operator',text:q,ref:q===c.draft.trim()?c.ref:null});c.opText='';c.unread=true;renderOperator();$('opText').focus();
+};
+$('question').oninput=e=>{if(current)current.text=e.target.value;else homeText=e.target.value;adjust(e.target)};
+$('search').oninput=historyList;
+$('requestSearch').oninput=renderOperator;
+$('inspect').oninput=e=>{
+ if(!selected||selected.state!=='active')return;
+ if(e.target.id==='draft')selected.draft=e.target.value;
+ if(e.target.dataset.key){selected[e.target.dataset.key]=Number(e.target.value);listTickets()}
+};
+$('opCompose').oninput=e=>{selected.opText=e.target.value;adjust(e.target)};
+window.addEventListener('resize',()=>{if(innerWidth>1010)showMenu(false);adjust($('question'));adjust($('opText'))});
+populate();historyList();
+</script>
+</body>
+</html>
