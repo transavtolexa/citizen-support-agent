@@ -55,7 +55,7 @@ flowchart TB
 | Наблюдаемость | structlog для структурированных журналов, OpenTelemetry для трассировки, Prometheus для метрик, Grafana для их визуализации. |
 | Проверки | pytest, Vitest, Playwright, MSW и k6. Для поиска причин задержек используются py-spy и Chrome DevTools. |
 | Качество кода | Ruff и mypy для Python, ESLint и Prettier для TypeScript и React. Git, GitHub и GitHub Actions для контроля версий и автоматических проверок. |
-| Окружение | Python `venv`, pip и `requirements.txt`. Для клиента — npm, `package.json` и `package-lock.json`. Docker и Docker Compose для воспроизводимого запуска. Документация ведётся в Markdown со схемами Mermaid. |
+| Окружение | Conda `citizen-support-agent`, pip, `requirements.txt` и `requirements-dev.txt`. Для клиента — npm, `package.json` и `package-lock.json`. Docker и Docker Compose для воспроизводимого запуска. Документация ведётся в Markdown со схемами Mermaid. |
 
 ### Обоснование решений
 
@@ -210,7 +210,7 @@ flowchart TB
 
 ### Локальный запуск
 
-В режиме разработки сервер запускается в виртуальном окружении Python, клиент — через npm, PostgreSQL с pgvector — в Docker. Docker Compose предусматривает совместный запуск интерфейса, API, обработчиков и БД. Prometheus и Grafana можно подключать отдельным профилем. В обоих режимах модели вызываются по сети. Развёртывание самого приложения в облаке остаётся отдельной задачей.
+В режиме разработки сервер запускается в окружении Conda `citizen-support-agent`, клиент — через npm, PostgreSQL с pgvector — в Docker. Docker Compose предусматривает совместный запуск интерфейса, API, обработчиков и БД. Prometheus и Grafana можно подключать отдельным профилем. В обоих режимах модели вызываются по сети. Развёртывание самого приложения в облаке остаётся отдельной задачей.
 
 Секреты хранятся в окружении сервера или локальном `.env`, исключённом из Git. В `.env.example` приводятся только имена параметров и безопасные примеры без ключей.
 
