@@ -396,3 +396,35 @@ async def test_restored_conditions_are_verified_before_publication(monkeypatch, 
     monkeypatch.setattr(cloud, "generate", generate)
     draft = (await ground_batch([(task, [source])]))[1]
     assert draft.text == (original if approved else None)
+
+
+async def test_adjacent_conditions_stay_together_without_unasked_filing_steps(monkeypatch):
+    task = make_task(
+        local_plan("Какие условия для вычета за обучение сестры в 2025 году?", [])[0], 1
+    )
+    first = "Можно представить дополнительные документы."
+    condition = "При этом необходимо пояснить причины задержки."
+    step = "Подготовить комплект документов для оформления."
+    original = first + "\n" + condition
+    source = SOURCE.model_copy(update={"excerpt": original + "\n" + step})
+
+    async def generate(system, prompt, schema):
+        [item] = json.loads(prompt)
+        assert item["passages"][0]["paragraphs"] == {"p1": original, "p2": step}
+        if schema is Proposals:
+            fields = {
+                "claims": [
+                    {"text": first, "source_id": "1", "quote": "p1"},
+                    {"text": step, "source_id": "1", "quote": "p2"},
+                ]
+            }
+        else:
+            assert [c["text"] for c in item["claims"]] == [original]
+            fields = {"supported": [True], "applicable": True}
+        return schema.model_validate(
+            {"answers": [dict(fields, task_id=1, complete=True, conflict=False)]}
+        )
+
+    monkeypatch.setattr(cloud, "generate", generate)
+    draft = (await ground_batch([(task, [source])]))[1]
+    assert draft.text == original

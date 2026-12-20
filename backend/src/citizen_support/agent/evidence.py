@@ -104,6 +104,14 @@ _AUTHORITY_ERROR = "Сохраните возрастное ограничени
 _EXCLUSIVE_ERROR = "Сохраните условие об оплате исключительно медицинских услуг."
 _FORMAT_ERROR = "Формат файла на сайте не подтверждает способ выдачи документа."
 _FORM_NUMBER = re.compile(r"\b3\s*[-‐‑–—]?\s*ндфл\b", re.I)
+_LINKED = re.compile(r"^При этом\b.{0,100}\b(?:необходимо|обязательно|следует|нужно)\b", re.I)
+_CRITERION = re.compile(r"возраст|ограничени|требовани|какие условия|что проверить", re.I)
+_PROCEDURE = re.compile(r"документ|заявлени|как (?:оформ|подать|получ)|порядок|шаги", re.I)
+_STEP = re.compile(
+    r"^(?:подготов(?:ить|ьте)|представ(?:ить|ьте)|подать|подайте|направ(?:ить|ьте))"
+    r"\b.{0,100}(?:документ|заявлени|декларац)",
+    re.I,
+)
 
 
 def _generic_declaration(text: str) -> str:
@@ -185,6 +193,10 @@ def _paragraphs(excerpt: str) -> dict[str, str]:
     blocks: list[str] = []
     pending = ""
     for line in excerpt.splitlines(keepends=True):
+        if blocks and not pending.strip() and _LINKED.match(line.strip()):
+            blocks[-1] += pending + line
+            pending = ""
+            continue
         pending += line
         if len(_canonical(pending)) >= 15:
             blocks.append(pending)
@@ -369,6 +381,10 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
 
     def prepare(item: dict[str, object], proposal: TaskProposal, *, allow_repair: bool) -> None:
         task_id = proposal.task_id
+        question = str(item["question"])
+        if _CRITERION.search(question) and not _PROCEDURE.search(question):
+            # Drop unsolicited filing instructions before the independent completeness check.
+            proposal.claims = [c for c in proposal.claims if not _STEP.match(c.text.strip())]
         # Resolve only the cited passage of this task. A literal quote still has to match.
         for claim in proposal.claims:
             if claim.source_id in groups[task_id]:
@@ -377,9 +393,9 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
                     claim.quote = paragraph
                     # Preserve a short, conditional sentence verbatim when paraphrasing
                     # dropped an exception. It still goes through both checks in full.
-                    if (
-                        len(paragraph) <= 460
-                        and "\n" not in paragraph
+                    if len(paragraph) <= 460 and (
+                        any(_LINKED.match(p.strip()) for p in paragraph.splitlines()[1:])
+                        or "\n" not in paragraph
                         and _lost_condition(claim.text, paragraph)
                         in {_AUTHORITY_ERROR, _EXCLUSIVE_ERROR, _OPTION_ERROR}
                     ):
