@@ -88,3 +88,34 @@
 Для каждого прогона указываем версию кода, конфигурацию стенда, модели, объём базы знаний, состав сценариев и режим подключения к Cloud.ru. Сохраняем p50, p95 и p99 по операциям, пропускную способность, долю ошибок, время в очереди, расход токенов и стоимость.
 
 По трассировкам OpenTelemetry и журналам structlog связываем этапы обработки одного сообщения. В Prometheus и Grafana отслеживаем размер очереди, загрузку процессора и памяти, занятость пула PostgreSQL и параллельные вызовы моделей. Для поиска причин задержек используем py-spy и Chrome DevTools.
+
+## 6. Воспроизведение автоматических проверок
+
+В корне проекта активируйте Conda и установите зависимости по [README](../README.md). Для тестов БД используйте отдельную базу с суффиксом `_test`. Первая команда создания нужна один раз после запуска контейнера db.
+
+```bash
+docker compose exec -T db createdb -U citizen citizen_test
+(
+  export PYTHONPATH=backend/src:.
+  export LLM_API_KEY="" EMBEDDING_API_KEY=""
+  export DATABASE_URL=postgresql+asyncpg://citizen:citizen@127.0.0.1:55432/citizen_test
+  export TEST_DATABASE_URL="$DATABASE_URL"
+  alembic upgrade head
+  pytest -q
+)
+ruff check backend evaluation
+ruff format --check backend evaluation
+mypy backend/src evaluation
+(cd frontend && npm run lint && npm test && npm run build)
+```
+
+Без `TEST_DATABASE_URL` интеграционные проверки пропускаются. Тестовый индекс строится из локальных справок без сети. Обновление OpenAPI проверяется сравнением с `contracts/openapi.json`. Тесты API исполняют реальные транзакции. В числе проверок UC-05, одновременный захват, потерянное подтверждение, сортировка очереди, переполнение, досрочное подключение оператора, выход из его кабинета, маскирование, отмена и повторная выдача задания.
+
+Браузерные проверки требуют отдельного демонстрационного стенда без ключей. Они оставляют вымышленные диалоги в его БД. На macOS используется установленный Chrome, в Linux нужен Chromium из Playwright.
+
+```bash
+export PLAYWRIGHT_BASE_URL=http://127.0.0.1:8080
+(cd frontend && OPERATOR_PASSWORD="$(docker compose exec -T api cat /run/citizen/operator_password)" npm run e2e)
+```
+
+До команды дождитесь завершения индексации. В `layout.spec.ts` проверяются мобильная и настольная вёрстка с подменой HTTP, в `journey.spec.ts` — работа через nginx и SSE с отдельными сессиями. Если пароль недоступен, сценарий с оператором пропускается.

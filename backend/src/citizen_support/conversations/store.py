@@ -5,6 +5,9 @@ from fastapi import HTTPException
 from sqlalchemy import RowMapping
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from citizen_support.agent.planning import local_plan
+from citizen_support.agent.policy import escalate
+from citizen_support.agent.workflow import assemble
 from citizen_support.core.schemas import PRIORITIES, Source, Task
 from citizen_support.database.queries import one, rows, run, scalar
 
@@ -173,3 +176,29 @@ async def handoff(db: AsyncConnection, cid: int, aid: int, decisions: list[Task]
             f"{reason or 'Нужна помощь специалиста.'} Обращение № {aid} в учебном сервисе ожидает оператора.",
         )
     await event(db, cid, "operator.requested" if fresh else "appeal.updated")
+
+
+async def preserve_pending(db: AsyncConnection, cid: int) -> None:
+    """Finish the card even when a claim supersedes an unprocessed composite message."""
+    pending = await one(
+        db,
+        """SELECT m.id,m.appeal_id,m.text FROM jobs j JOIN messages m
+        ON j.message_id=m.id WHERE j.conversation_id=:cid""",
+        cid=cid,
+    )
+    if not pending or pending.appeal_id is None:
+        return
+    aid, mid = pending.appeal_id, pending.id
+    previous = await tasks_for(db, aid, before=mid)
+    recorded = {t.task_id for t in await tasks_for(db, aid) if mid in t.message_ids}
+    intents = local_plan(pending.text, previous)
+    additional = []
+    for task in assemble(intents, previous, mid):
+        if mid in task.message_ids and task.task_id not in recorded:
+            if not task.reply:
+                escalate(
+                    task,
+                    "Подготовка ответа прервана до проверки источников. Вопрос передан специалисту.",
+                )
+            additional.append(task)
+    await save_tasks(db, aid, additional, mid)

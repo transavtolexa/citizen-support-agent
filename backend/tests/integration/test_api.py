@@ -142,3 +142,105 @@ async def test_data_boundaries_and_feedback(clients: list[httpx.AsyncClient]) ->
     assert (await post(user, f"conversations/{cid}/handoff")).status_code == 200
     assert (await user.get(path)).json()["conversation"]["status"] == "waiting"
     await post(user, f"conversations/{cid}/close")
+
+
+async def test_immediate_claim_and_session_expiry(
+    clients: list[httpx.AsyncClient], database: AsyncEngine
+) -> None:
+    from citizen_support.appeals.registry import release_expired
+
+    user, a, b = clients
+    cid = (await post(user, "conversations")).json()["id"]
+    path = f"conversations/{cid}/messages"
+    message = "Как узнать ИНН? Какие документы нужны для вычета? Почему мне не перечислили деньги по заявлению?"
+    assert (await post(user, path, text=message)).status_code == 200
+    aid = (await user.get(path)).json()["conversation"]["appeal_id"]
+    url = f"operator/appeals/{aid}"
+    # Simulate the operator interrupting a worker blocked on its first network request.
+    job = await take()
+    assert job
+    assert (await post(a, url + "/claim")).status_code == 200
+    await execute(job)
+    details = (await a.get(url)).json()
+    assert len(details["tasks"]) == 3
+    assert not any(m["role"] == "agent" for m in details["messages"])
+    assert (await post(a, "operator/logout")).status_code == 200
+    async with database.begin() as db:
+        await release_expired(db)
+    assert (await post(user, path, text="Ещё вопрос про вычет")).status_code == 200
+    assert await take() is None
+    assert (await b.get(url)).json()["status"] == "WAITING_FOR_OPERATOR"
+    assert (await post(b, url + "/claim")).status_code == 200
+    assert (await post(b, url + "/resolve")).status_code == 200
+
+
+async def test_queue_priority_and_fifo(clients: list[httpx.AsyncClient]) -> None:
+    user, a, _ = clients
+    expected = []
+    cids = []
+    tag = uuid4().hex[:8]
+    for text in (
+        "Позовите оператора",
+        "Позовите оператора",
+        "Вижу чужие документы",
+        "Сегодня крайний срок, не могу войти, позовите оператора",
+    ):
+        cid = (await post(user, "conversations")).json()["id"]
+        cids.append(cid)
+        path = f"conversations/{cid}/messages"
+        assert (await post(user, path, text=f"{text} ({tag})")).status_code == 200
+        expected.append((await user.get(path)).json()["conversation"]["appeal_id"])
+    queue = (await a.get(f"operator/appeals?view=waiting&q={tag}")).json()["items"]
+    assert [r["appeal_id"] for r in queue] == [expected[i] for i in (2, 3, 0, 1)]
+    for cid in cids:
+        await post(user, f"conversations/{cid}/close")
+
+
+async def test_bypass_busy_queue_and_cancel_stale_job(
+    clients: list[httpx.AsyncClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from citizen_support.core.config import settings
+
+    user, a, _ = clients
+    monkeypatch.setattr(settings, "max_pending", 1)
+    first, second = [(await post(user, "conversations")).json()["id"] for _ in range(2)]
+    url = f"conversations/{first}"
+    other = f"conversations/{second}"
+    assert (await post(user, url + "/messages", text="Как узнать ИНН?")).status_code == 200
+    assert (
+        await post(user, other + "/messages", text="Когда подать декларацию?")
+    ).status_code == 429
+    assert not (await user.get(other + "/messages")).json()["items"]
+    assert (await post(user, other + "/handoff")).status_code == 200
+    assert (await post(user, url + "/handoff")).status_code == 200
+    assert await take() is None
+    first_id = (await user.get(url + "/messages")).json()["conversation"]["appeal_id"]
+    assert (await a.get(f"operator/appeals/{first_id}")).json()["tasks"][0]["category"] == "INN"
+    for path in (url, other):
+        await post(user, path + "/close")
+
+
+async def test_provider_failure_retry_does_not_duplicate_input(
+    clients: list[httpx.AsyncClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from citizen_support.agent import workflow
+
+    user, *_ = clients
+    cid = (await post(user, "conversations")).json()["id"]
+    url = f"conversations/{cid}"
+    with monkeypatch.context() as mock:
+
+        async def fail(*args: object) -> None:
+            raise TimeoutError("private provider response")
+
+        mock.setattr(workflow, "retrieve", fail)
+        assert (await post(user, url + "/messages", text="Как узнать ИНН?")).status_code == 200
+        await step()
+    failed = (await user.get(url + "/messages")).json()
+    assert failed["conversation"]["stage"] == "failed" and "private" not in str(failed)
+    assert (await post(user, url + "/retry")).status_code == 200
+    await step()
+    success = (await user.get(url + "/messages")).json()
+    assert success["conversation"]["stage"] is None
+    assert [m["role"] for m in success["items"]] == ["citizen", "system", "agent"]
+    assert success["items"][-1]["sources"]

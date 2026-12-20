@@ -12,6 +12,7 @@ from citizen_support.conversations.store import (
     event,
     invalidate,
     lock_chat,
+    preserve_pending,
     summarize,
 )
 from citizen_support.core.privacy import mask
@@ -104,8 +105,9 @@ async def claim(db: AsyncConnection, aid: int, actor: str, name: str) -> None:
     )
     if not changed:
         raise HTTPException(409, "Другой оператор уже принял обращение.")
+    await preserve_pending(db, cid)
     await invalidate(db, cid)
-    await run(db, "UPDATE conversations SET status='active' WHERE id=:cid", cid=cid)
+    await run(db, "UPDATE conversations SET status='active',human_only=true WHERE id=:cid", cid=cid)
     await append_message(db, cid, "system", f"К диалогу подключился оператор — {name}.")
     await event(db, cid, "operator.connected")
 

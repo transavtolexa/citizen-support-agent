@@ -13,6 +13,7 @@ from citizen_support.conversations.store import (
     handoff,
     invalidate,
     lock_chat,
+    preserve_pending,
     tasks_for,
 )
 from citizen_support.core.config import settings
@@ -81,7 +82,7 @@ async def receive(
         raise HTTPException(409, "Диалог завершён.")
     if button and chat.status in ("waiting", "active"):
         return
-    if chat.status == "active":
+    if chat.human_only:
         await append_message(db, cid, "citizen", body)
         if REDACTED in body:
             await append_message(db, cid, "system", "Чувствительные сведения скрыты.")
@@ -92,6 +93,8 @@ async def receive(
     if chat.stage:
         if not (direct or risk or chat.stage == "failed"):
             raise HTTPException(409, "Дождитесь ответа или остановите подготовку.")
+        if direct or risk:
+            await preserve_pending(db, cid)
         await invalidate(db, cid)
     if chat.last_message is None:
         await run(
@@ -113,14 +116,19 @@ async def receive(
     plan = local_plan(body, previous)
     initial = assemble(plan, previous, mid)
     required = [t for t in initial if mid in t.message_ids and t.requires_human]
-    if direct and not risk and previous:
-        required = [
-            escalate(t.model_copy(deep=True), REASONS["operator"])
-            for t in previous
-            if not t.requires_human
+    if direct and not risk:
+        targets = [
+            t for t in initial if t.subcategory != "OPERATOR" and (mid in t.message_ids or previous)
         ]
-        for task in required:
-            task.message_ids.append(mid)
+        if targets:
+            required = []
+            for original in targets:
+                task = original.model_copy(deep=True)
+                if not task.requires_human:
+                    escalate(task, REASONS["operator"])
+                if mid not in task.message_ids:
+                    task.message_ids.append(mid)
+                required.append(task)
     if required:
         await handoff(db, cid, aid, required, mid)
     if risk:
@@ -128,7 +136,12 @@ async def receive(
         await event(db, cid, "message.completed")
     if direct or (risk and len(plan) == 1):
         return
-    if not await enqueue(db, cid, mid, bool(required)):
+    if not await enqueue(db, cid, mid, bool(required) or chat.status == "waiting"):
+        supplemental = [t for t in initial if mid in t.message_ids and not t.requires_human]
+        for task in supplemental:
+            if not task.reply:
+                escalate(task, "Автоматическая обработка занята. Требуется ответ оператора.")
+        await handoff(db, cid, aid, supplemental, mid)
         await append_message(
             db, cid, "system", "Автоматическая обработка занята. Специалист увидит все вопросы."
         )
@@ -152,6 +165,8 @@ async def control(db: AsyncConnection, cid: int, owner: str, action: str) -> Non
     if action == "cancel":
         if not chat.stage:
             return
+        if chat.status == "waiting":
+            await preserve_pending(db, cid)
         await invalidate(db, cid)
         if chat.status != "waiting":
             await run(

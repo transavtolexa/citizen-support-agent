@@ -6,6 +6,7 @@ import re
 from citizen_support.agent.policy import (
     DIRECT,
     DOCUMENTS,
+    FOLLOWUP,
     GREETING,
     PERSONAL,
     RISK,
@@ -28,7 +29,7 @@ _RULES: list[tuple[str, Category, str]] = [
         "UNSUPPORTED",
     ),
     (
-        r"не (?:приш|перечис|поступ|верну|получ)|задерж|где деньги|жду.{0,20}(?:возврат|деньг)",
+        r"не (?:приш|перечис|поступ|верну|получил[аи]? (?:возврат|выплат|деньг))|задерж|где деньги|жду.{0,20}(?:возврат|деньг)",
         "PAYMENTS_AND_REFUNDS",
         "REFUND_DELAY",
     ),
@@ -150,10 +151,16 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
     if not parts:
         parts = [text]
     # Attach a narrative preamble to its question, but keep independent requests apart.
-    if len(parts) == 2 and re.match("я (?:подал|платил|оплатил|уже|купил)", parts[0], re.I):
+    if len(parts) == 2 and re.match(
+        "я (?:подал|платил|оплатил|уже|купил)|рекомендация не помогла", parts[0], re.I
+    ):
         parts = [text]
     if len(parts) > 8:
         parts = [*parts[:7], " ".join(parts[7:])]
+    if len(parts) > 1:
+        parts = [
+            s for s in parts if not re.fullmatch(r"срочно|пожалуйста|что делать", s, re.I)
+        ] or [text]
     result = []
     for part in parts:
         category, sub = classify(part)
@@ -170,7 +177,12 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
             old is None
             and len(parts) == 1
             and previous
-            and (category == "OTHER" or _RETRY.search(part))
+            and (
+                category == "OTHER"
+                or _RETRY.search(part)
+                or FOLLOWUP.match(part)
+                and category == previous[-1].category
+            )
         ):
             old = previous[-1]
         if old and sub not in ("OPERATOR", "MANIPULATION", "UNSUPPORTED", "INCIDENT"):
@@ -214,7 +226,14 @@ _PROMPT = """Ты анализируешь обращения граждан п�
 
 async def analyze(text: str, previous: list[Task], history: list[str], demo: bool) -> list[Intent]:
     local = local_plan(text, previous)
-    if demo or not local or any(i.action in ("incident", "operator", "blocked") for i in local):
+    if (
+        demo
+        or not local
+        or any(
+            i.action in ("incident", "operator", "blocked", "individual", "unsupported", "repeat")
+            for i in local
+        )
+    ):
         return local
     from citizen_support.integrations.cloud import generate
 
