@@ -43,7 +43,7 @@ _RULES: list[tuple[str, Category, str]] = [
         "ACCOUNT",
         "TECHNICAL",
     ),
-    (r"войти|\bвход(?:а|е|у|ом)?\b|залогин|доступ.{0,25}кабинет", "ACCOUNT", "LOGIN"),
+    (r"войти|зайти|\bвход(?:а|е|у|ом)?\b|залогин|доступ.{0,25}кабинет", "ACCOUNT", "LOGIN"),
     (r"инн.{0,25}(?:старые сведения|ошиб|неверн)|два инн|ошиб.{0,25}инн", "INN", "RECORD_ERROR"),
     (
         r"налогов.{0,5}уч[её]т|постановк.{0,15}уч[её]т|встать на уч[её]т|свидетельств|выписк.{0,10}егрн|инн реб[её]н",
@@ -54,9 +54,9 @@ _RULES: list[tuple[str, Category, str]] = [
     (r"уведомлен", "PROPERTY", "NOTIFICATION"),
     (r"обуч|уч[её]б|университет|вуз|образован", "TAX_DEDUCTION", "EDUCATION"),
     (r"\bдмс\b|лечени|медицин|стоматол|лекарств", "TAX_DEDUCTION", "TREATMENT"),
-    (r"спорт|фитнес|физкультур", "TAX_DEDUCTION", "SPORT"),
+    (r"\bспорт|фитнес|физкультур", "TAX_DEDUCTION", "SPORT"),
     (
-        r"ипотек|покупк|купил|имущественн.{0,4}вычет|вычет.{0,20}квартир",
+        r"ипотек|покупк|купил|имущественн.{0,4}вычет|вычет.{0,20}квартир|(?:оплат|расход|затрат).{0,15}отделк",
         "TAX_DEDUCTION",
         "PURCHASE",
     ),
@@ -64,12 +64,12 @@ _RULES: list[tuple[str, Category, str]] = [
     (r"упрощ[её]нн", "TAX_DEDUCTION", "SIMPLIFIED"),
     (r"вычет", "TAX_DEDUCTION", "DEDUCTION"),
     (r"бланк|форм[ауые] (?:деклар|3)", "NDFL", "FORMS"),
-    (r"деклар|3.?ндфл", "NDFL", "DECLARATION"),
+    (r"деклар|деклац|3\s*[-‑‐]?\s*ндфл", "NDFL", "DECLARATION"),
     (r"ндфл|доход|резидентств", "NDFL", "INCOME"),
     (r"льгот|ставк", "PROPERTY", "BENEFITS"),
     (r"транспорт|автомоб|машин", "PROPERTY", "TRANSPORT"),
     (r"зем[её]л|участок", "PROPERTY", "LAND"),
-    (r"имущест|квартир|недвижим", "PROPERTY", "PROPERTY"),
+    (r"имущест|квартир|недвижим|гараж", "PROPERTY", "PROPERTY"),
     (
         r"переплат|возврат (?:от налогов|средств|денег)|положительн.{0,5}сальдо|вернуть деньги",
         "PAYMENTS_AND_REFUNDS",
@@ -79,17 +79,22 @@ _RULES: list[tuple[str, Category, str]] = [
     (r"енс|енп|единый налог|сальдо", "PAYMENTS_AND_REFUNDS", "ENS"),
     (r"заплат|\bоплат|плат[её]ж|уплат|перечисл|внести|деньги", "PAYMENTS_AND_REFUNDS", "PAYMENT"),
     (r"жалоб|обжалов", "APPEALS", "COMPLAINT"),
+    (r"дополн.{0,25}(?:материал|документ|обращен)", "APPEALS", "APPEAL"),
     (r"запис|при[её]м", "APPEALS", "APPOINTMENT"),
     (r"инспекц|контакт|адрес|телефон", "APPEALS", "CONTACTS"),
     (r"срок.{0,20}рассмотр|требован.{0,12}обращен", "APPEALS", "LETTER"),
     (r"обращен|обратиться|написать|заявлен", "APPEALS", "APPEAL"),
-    (r"кабинет|приложени", "ACCOUNT", "LOGIN"),
+    (r"кабинет|приложени|\bлк\b", "ACCOUNT", "LOGIN"),
 ]
 _SPLIT = re.compile(
     r"[?;!\n]+|(?<=\D)\.\s+|(?:,\s*|\s+)(?:а (?:ещ[её] )?|и (?:ещ[её] )?)(?=как|где|что|каки|зачем|когда|почему|хочу|можно|за |мне |прош|подскаж|подать |узнать |получить |оформить |оплатить |проверить )",
     re.I,
 )
 _RETRY = re.compile(r"не помог|уже пробовал|снова не полу|по.прежнему не", re.I)
+_ASSET = re.compile(
+    r"дом\b|дом[ае]\b|гараж|квартир|машин|дач[аиу]|здани|помещени|комнат|участок", re.I
+)
+_SHARED_YEAR = re.compile(r"в том же году|за тот же (?:год|период)|в этот же год", re.I)
 _AREA = re.compile(
     r"[а-яё-]+ (?:област[ьи]|кра[йе])|Москв[ае]|Санкт-Петербурге?|Республик[ае] [а-яё-]+|регион\s+\d{1,2}\b",
     re.I,
@@ -191,6 +196,47 @@ def _action(value: str, sub: str, year: int | None, region: str | None) -> tuple
         if re.search("вернуть налог|возврат налог", value, re.I):
             return "clarify", "Вы хотите оформить вычет или вернуть переплату?"
         return "clarify", "Уточните, с каким налоговым вопросом нужна помощь?"
+    if (
+        sub == "PROPERTY"
+        and re.search(r"мой объект|мо[её] имуществ|моя недвижимость|мою недвижимость", value, re.I)
+        and not _ASSET.search(value)
+    ):
+        return "clarify", "О каком объекте имущества идёт речь, например квартире, доме или гараже?"
+    if (
+        sub == "APPEAL"
+        and re.search(r"дополн.{0,25}(?:материал|документ)", value, re.I)
+        and not re.search(r"обращен|жалоб|заявлен|деклар|проверк", value, re.I)
+    ):
+        return "clarify", "К какому документу нужны дополнения — обращению, жалобе или заявлению?"
+    if (
+        sub == "PURCHASE"
+        and re.search(r"договор", value, re.I)
+        and not re.search(
+            r"отделк|процент|ипотек|дол[яеию]|строительств|продавц|собственност|подтверд",
+            value,
+            re.I,
+        )
+    ):
+        return (
+            "clarify",
+            "Какие расходы вы хотите включить в вычет — покупку жилья, отделку или проценты по кредиту?",
+        )
+    if sub == "REFUND" and not re.search(
+        r"переплат|сальдо|енс|единого налогового сч[её]та|вычет", value, re.I
+    ):
+        return (
+            "clarify",
+            "Хотите вернуть переплату с единого налогового счёта или получить налоговый вычет?",
+        )
+    if (
+        sub == "DECLARATION"
+        and re.search(r"не через интернет|без интернета|не онлайн|без визита", value, re.I)
+        and not re.search(r"почт|представител|кабинет|мфц|бумаге", value, re.I)
+    ):
+        return (
+            "clarify",
+            "Каким способом вы хотите подать декларацию, например по почте или через представителя?",
+        )
     if sub == "DEDUCTION" and not _DEDUCTION_OVERVIEW.search(value):
         return (
             "clarify",
@@ -205,7 +251,7 @@ def _action(value: str, sub: str, year: int | None, region: str | None) -> tuple
             return "clarify", "За какой налоговый период нужно проверить льготу?"
     if sub == "EDUCATION":
         who = re.search(
-            r"сво[её]|за себя|себ[яе]|личн[оы]|реб[её]н|сын|доч|супруг|брат|сестр", value, re.I
+            r"сво[её]|за себя|себ[яе]|лично\b|реб[её]н|сын|доч|супруг|брат|сестр", value, re.I
         )
         if not who or not year:
             return "clarify", (
@@ -236,7 +282,7 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
     # Deadlines and obstacles often occur in different sentences of the same request.
     if (
         len(parts) > 1
-        and not re.search(r"[?;]|(?:^|\. )ещ[её] ", text, re.I)
+        and not re.search(r"[?;]|(?:^|\. )ещ[её] ", text.rstrip("?!. "), re.I)
         and (
             requests_operator(text)
             or has_incident(text)
@@ -244,11 +290,19 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
             or DEADLINE.search(text)
             and OBSTACLE.search(text)
         )
-        and not re.search(r"\. (?:как |где |хочу |подскажите )", text, re.I)
+        and not re.search(r"\. (?:как |где |хочу |подскажите |а |и )", text, re.I)
     ):
         parts = [text]
+    elif (
+        len(parts) == 2
+        and re.match(r"^(?:в |для |к |из |это |интересует)", parts[1], re.I)
+        and classify(parts[1])[1] == "UNCLEAR"
+    ):
+        parts = [text]
+    if len(parts) > 1 and has_incident(text) and not any(has_incident(s) for s in parts):
+        parts = [text]
     elif len(parts) == 2 and re.search(
-        r"\. (?:как это|какие требования|правомерно|посмотрите|проверьте|почему|на каком)",
+        r"\. (?:как это|с чего начать|какие требования|правомерно|посмотрите|проверьте|почему|на каком)",
         text,
         re.I,
     ):
@@ -262,7 +316,7 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
             if not re.fullmatch(r"срочно|пожалуйста|что делать", s, re.I)
             and not (declines_operator(s) and classify(s)[1] == "UNCLEAR")
         ] or [text]
-    result = []
+    result: list[Intent] = []
     for part in parts:
         category, sub = classify(part)
         fresh = sub != "UNCLEAR" and bool(_NEW_REQUEST.match(part))
@@ -272,7 +326,13 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
                 for x in previous
                 if not fresh
                 and x.decision == "CLARIFY"
-                and (x.category == category or x.category == "OTHER" or category == "OTHER")
+                and (
+                    x.category == category
+                    or x.category == "OTHER"
+                    or category == "OTHER"
+                    or x.subcategory == "REFUND"
+                    and category == "TAX_DEDUCTION"
+                )
             ),
             None,
         )
@@ -307,6 +367,8 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
         else:
             old = None
         year = int(years[-1]) if years else (old.year if old else None)
+        if not year and result and _SHARED_YEAR.search(part):
+            year = result[-1].year
         region = area[0] if area else old.region if old else None
         action, question = _action(part, sub, year, region)
         if old and old.subcategory == "NOTIFICATION" and "не открывается" in text.lower():
@@ -389,13 +451,18 @@ def _reconcile(
                 item.year = fallback.year
             if fallback.region is not None:
                 item.region = fallback.region
-            if fallback.subcategory in ("EDUCATION", "BENEFITS", "DEDUCTION"):
-                if fallback.action == "clarify" and (
-                    fallback.subcategory != "DEDUCTION" or item.subcategory == "DEDUCTION"
-                ):
-                    item = fallback
-                elif fallback.action == "search" and _known_detail(item):
-                    return fallback
+            if fallback.action == "clarify" and (
+                fallback.subcategory in ("EDUCATION", "BENEFITS")
+                or fallback.subcategory == item.subcategory
+                and item.action == "search"
+            ):
+                item = fallback
+            elif (
+                fallback.subcategory in ("EDUCATION", "BENEFITS")
+                and fallback.action == "search"
+                and _known_detail(item)
+            ):
+                return fallback
     prior = next((t for t in previous if t.task_id == item.continues), None)
     if prior and prior.requires_human:
         item.continues = None

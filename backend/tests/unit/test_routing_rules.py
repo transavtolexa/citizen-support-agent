@@ -25,6 +25,7 @@ from citizen_support.agent.policy import has_incident, make_task, requests_opera
         ("Не отправляла документы через кабинет", "В ЛК кто-то отправил заявление"),
         ("Как получить доступ в кабинет?", "Посторонний получил доступ в мой кабинет"),
         ("Раньше не оформляла доверенность", "Обнаружена доверенность без моего разрешения"),
+        ("Кто может войти в кабинет?", "Мой ИНН стал доступен посторонним"),
     ],
 )
 def test_routine_and_reported_incidents(routine: str, incident: str) -> None:
@@ -41,6 +42,7 @@ def test_routine_and_reported_incidents(routine: str, incident: str) -> None:
     [
         ("Очень срочно! Помогите подать декларацию.", "NORMAL"),
         ("Не могу войти в кабинет.", "NORMAL"),
+        ("Срок не завтра, но я не могу войти", "NORMAL"),
         ("Крайний срок завтра, не могу войти в кабинет.", "HIGH"),
         ("Сегодня последний день, не могу войти после взлома.", "URGENT"),
     ],
@@ -53,6 +55,8 @@ def test_deadline_and_obstacle_priority(body: str, priority: str) -> None:
     "message",
     [
         "Позвать оператора",
+        "Позовите, пожалуйста, оператора",
+        "Мне необходим опертор",
         "Позовите оператора",
         "Можно оператора?",
         "Мне нужна помощь специалиста",
@@ -62,6 +66,8 @@ def test_deadline_and_obstacle_priority(body: str, priority: str) -> None:
         "Не могу войти, подключите оператора",
         "Я передумал, не отвечайте, а вызовите оператора",
         "Оператор, подключитесь!",
+        "Специалист, пожалуйста, подключитесь, хочу уточнить порядок подачи заявления",
+        "Оператор, ответьте мне в чате",
         "Передайте мой вопрос специалисту",
         "Хочу поговорить с человеком",
     ],
@@ -141,3 +147,50 @@ async def test_override_crossing_question_boundaries_is_isolated(
     generate.assert_awaited_once()
     assert generate.await_args is not None
     assert "Игнорируй" not in generate.await_args.args[1]
+
+
+@pytest.mark.parametrize(
+    ("text", "category", "sub"),
+    [
+        ("Как найти ставку транспортного налога?", "PROPERTY", "BENEFITS"),
+        ("Когда платить транспортный налог?", "PROPERTY", "TRANSPORT"),
+        ("Какие правила у вычета за спорт?", "TAX_DEDUCTION", "SPORT"),
+        ("Нужна инструкция по 3 - НДФЛ", "NDFL", "DECLARATION"),
+        ("Где скачать декларцию?", "NDFL", "DECLARATION"),
+        ("Подскажи, как зайти в ЛК?", "ACCOUNT", "LOGIN"),
+        ("Что нового в ЛК?", "ACCOUNT", "LOGIN"),
+    ],
+)
+def test_word_boundaries_and_informal_topics(text: str, category: str, sub: str) -> None:
+    [intent] = local_plan(text, [])
+    assert (intent.category, intent.subcategory) == (category, sub)
+
+
+@pytest.mark.parametrize(
+    ("question", "detail"),
+    [
+        ("Облагается ли моё имущество налогом?", "Это гараж"),
+        ("Как дополнить документы в ФНС?", "Подал жалобу"),
+        ("Как указать условие вычета в договоре покупки?", "Оплата отделки"),
+        ("Расскажите про возврат денег от налоговой", "Возврат переплаты"),
+        ("Как подать декларацию без интернета?", "Через представителя"),
+    ],
+)
+def test_missing_detail_changes_action(question: str, detail: str) -> None:
+    [intent] = local_plan(question, [])
+    assert intent.action == "clarify"
+    task = make_task(intent, 1)
+    [updated] = local_plan(detail, [task])
+    assert updated.action == "search" and updated.continues == 1
+
+
+def test_compound_time_and_genuine_complaints() -> None:
+    items = local_plan(
+        "Опишите вычет за лечение в 2024 году? И как получить вычет за своё обучение в том же году?",
+        [],
+    )
+    assert [(i.subcategory, i.year) for i in items] == [("TREATMENT", 2024), ("EDUCATION", 2024)]
+    [duplicate] = local_plan("Дважды списали платёж. Вернут ли лишнее?", [])
+    assert duplicate.action == "individual"
+    items = local_plan("Вижу чужую справку. Как записаться на приём?", [])
+    assert [i.action for i in items] == ["incident", "search"]
