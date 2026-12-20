@@ -43,6 +43,11 @@ _PROJECTION = """
     c.source_id, d.code AS document_id, d.metadata->>'title' AS title,
     d.metadata->>'url' AS url, c.section, c.excerpt, c.version, c.curated
 """
+_GUIDE = text(f"""
+    SELECT {_PROJECTION}
+    FROM kb_chunk c JOIN kb_document d ON d.version=c.version
+    WHERE {_FILTERS} ORDER BY c.source_id LIMIT 1
+""")
 _LEXICAL = text(f"""
     WITH input AS (SELECT websearch_to_tsquery('russian',:words) AS terms)
     SELECT {_PROJECTION}
@@ -105,8 +110,12 @@ async def query_vector(query: str, filters: dict[str, Any]) -> str:
     return vector
 
 
-async def _rank(branch: Mode, query: str, filters: dict[str, Any]) -> list[Source]:
-    if branch == "lexical":
+async def _rank(
+    branch: Literal["lexical", "vector", "guide"], query: str, filters: dict[str, Any]
+) -> list[Source]:
+    if branch == "guide":
+        sql, params = _GUIDE, filters
+    elif branch == "lexical":
         ref = _IDENTIFIER.search(query)
         code = next((group for group in ref.groups() if group), "") if ref else ""
         words = " OR ".join(re.findall(r"\w+(?:-\w+)*", query)[:48])
@@ -154,6 +163,9 @@ async def search(
     }
     if mode != "hybrid":
         ranks = [await _rank(mode, safe, filters)]
+    elif document_id and curated_only:
+        # Exactly one reviewed card per document. No paid embedding is needed to rank it.
+        ranks = [await _rank("guide", safe, filters)]
     else:
         async with asyncio.TaskGroup() as group:
             lexical = group.create_task(_rank("lexical", safe, filters))

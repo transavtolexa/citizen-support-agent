@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from opentelemetry import trace
 
 from citizen_support.agent.evidence import ground_batch
+from citizen_support.agent.guides import guide_for
 from citizen_support.agent.planning import analyze
 from citizen_support.agent.policy import DOCUMENTS, NO_COVERAGE, Intent, escalate, make_task
 from citizen_support.core.config import settings
@@ -49,10 +50,10 @@ def assemble(intents: list[Intent], previous: list[Task], message_id: int | None
     return list(tasks.values())
 
 
-async def retrieve(task: Task, demo: bool) -> list[Source]:
+async def retrieve(task: Task, demo: bool, guide: str | None = None) -> list[Source]:
     from citizen_support.retrieval.search import search
 
-    doc = DOCUMENTS[task.category].get(task.subcategory)
+    doc = guide or DOCUMENTS[task.category].get(task.subcategory)
     if not doc:
         return []
     if demo and not task.requires_human:
@@ -87,20 +88,9 @@ async def retrieve(task: Task, demo: bool) -> list[Source]:
             category=task.category,
             year=task.year,
             region=task.region,
-            document_id=doc if demo else None,
-            curated_only=demo,
+            document_id=doc if demo or guide else None,
+            curated_only=demo or bool(guide),
         )
-
-
-# Only an exact, context-free FAQ match may reuse the reviewed wording in live mode.
-_FAQ = {
-    "как узнать свой инн": "inn",
-    "как узнать инн": "inn",
-    "как подать 3-ндфл онлайн": "declaration",
-    "как заплатить налоги онлайн": "payment",
-    "где найти налоговое уведомление": "notification",
-    "как войти в личный кабинет": "account",
-}
 
 
 async def respond(
@@ -119,11 +109,7 @@ async def respond(
     tasks = assemble(intents, previous, message_id)
     unchanged = {id(t) for t in previous}
     current = [t for t in tasks if id(t) not in unchanged]
-    faq = (
-        _FAQ.get(mask(text).lower().replace("‐", "-").rstrip("?!. "))
-        if not previous and len(current) == 1
-        else None
-    )
+    guide = guide_for(mask(text), current[0]) if len(current) == 1 else None
     pending = [
         t
         for t in current
@@ -142,12 +128,13 @@ async def respond(
         await progress("searching", [])
     # TaskGroup also cancels siblings when one retrieval fails or the job is superseded.
     async with asyncio.TaskGroup() as group:
-        requests = [group.create_task(retrieve(t, demo)) for t in pending]
+        requests = [group.create_task(retrieve(t, demo, guide)) for t in pending]
     generation = []
     for task, request in zip(pending, requests, strict=True):
         sources = request.result()
         task.retrieved = [s.document_id for s in sources]
-        note = next((s for s in sources if s.curated), None)
+        expected = guide or DOCUMENTS[task.category].get(task.subcategory)
+        note = next((s for s in sources if s.curated and s.document_id == expected), None)
         if task.requires_human:
             if note:
                 task.draft = Draft(
@@ -157,11 +144,11 @@ async def respond(
                     reason="Общая справка. Проверьте обстоятельства обращения и добавьте канал связи.",
                 )
             continue
-        if not sources or demo and not note:
+        if not sources or (demo or guide) and not note:
             escalate(task, NO_COVERAGE)
             if progress:
                 await progress("handoff", [task])
-        elif note and (demo or note.document_id == faq):
+        elif note and (demo or guide):
             task.draft = Draft(status="READY", text=note.excerpt, sources=[note], reason=None)
         else:
             generation.append((task, sources))

@@ -352,7 +352,7 @@ async def test_worker_handoff_keeps_verifier_diagnostics_in_operator_card(
 
     diagnostic = "raw verifier diagnostic"
 
-    async def no_evidence(task: Task, demo: bool) -> list[Source]:
+    async def no_evidence(task: Task, demo: bool, guide: str | None = None) -> list[Source]:
         return []
 
     def legacy_rejection(task: Task, reason: str) -> Task:

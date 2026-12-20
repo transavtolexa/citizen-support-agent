@@ -1,0 +1,47 @@
+import pytest
+
+from citizen_support.agent.guides import guide_for
+from citizen_support.agent.planning import local_plan
+from citizen_support.agent.policy import make_task
+
+
+@pytest.mark.parametrize(
+    ("question", "doc"),
+    [
+        ("- Как войти в личный кабинет налогоплательщика?", "account"),
+        ("Как войти в личный кабинет?", "account"),
+        ("Как подать 3‑НДФЛ онлайн?", "declaration_online"),
+        ("Как подать декларацию 3-НДФЛ через личный кабинет за 2025 год?", "declaration_online"),
+        ("Как получить вычет за обучение ребёнка в 2025 году?", "education"),
+        (
+            "Какие документы необходимы для получения налогового вычета за лечение в 2025 году?",
+            "treatment",
+        ),
+        ("Где проверить свой ИНН?", "inn"),
+        ("Как узнать, есть ли у меня задолженность по налогам?", "ens"),
+        ("Как записаться на приём в налоговую инспекцию?", "appointment"),
+        ("Не могу войти в личный кабинет", None),
+        ("Как получить вычет за обучение ребёнка заочно в 2025 году?", None),
+        ("Как получить вычет за обучение?", None),
+        ("Как подать 3-НДФЛ онлайн без подписи?", None),
+        ("Как получить вычет за лекарства в 2025 году?", None),
+        ("Как войти в личный кабинет другого человека?", None),
+        ("Как войти в личный кабинет? Сегодня истекает срок.", None),
+    ],
+)
+def test_guide_requires_supported_whole_question(question, doc):
+    task = make_task(local_plan(question, [])[0], 1)
+    assert guide_for(question, task) == doc
+
+
+def test_wrong_category_period_and_region_block_shortcut():
+    q = "Как получить вычет за обучение ребёнка в 2025 году?"
+    task = make_task(local_plan(q, [])[0], 1)
+    for patch in (
+        {"year": None},
+        {"year": 2024},
+        {"region": "Москва"},
+        {"subcategory": "CHILDREN"},
+        {"requires_human": True},
+    ):
+        assert guide_for(q, task.model_copy(update=patch)) is None

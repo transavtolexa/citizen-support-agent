@@ -42,7 +42,7 @@ async def test_mixed_flow(monkeypatch: pytest.MonkeyPatch) -> None:
     async def report(stage: str, tasks: list[Task]) -> None:
         stages.append(stage)
 
-    async def lookup(task: Task, demo: bool) -> list[Source]:
+    async def lookup(task: Task, demo: bool, guide: str | None = None) -> list[Source]:
         return [REFERENCE] if task.category == "INN" else []
 
     monkeypatch.setattr(workflow, "retrieve", lookup)
@@ -83,7 +83,7 @@ async def test_batch_isolation_and_cloud_pipeline(monkeypatch: pytest.MonkeyPatc
     calls = []
     question = "Как узнать ИНН? Как подать декларацию?"
 
-    async def lookup(task: Task, demo: bool) -> list[Source]:
+    async def lookup(task: Task, demo: bool, guide: str | None = None) -> list[Source]:
         assert not demo
         return [REFERENCE.model_copy(update={"source_id": str(task.task_id)})]
 
@@ -164,7 +164,7 @@ async def test_exact_faq_still_requires_model_analysis_and_matching_source(
 
     calls = []
 
-    async def lookup(task: Task, demo: bool) -> list[Source]:
+    async def lookup(task: Task, demo: bool, guide: str | None = None) -> list[Source]:
         return [REFERENCE]
 
     async def generate(system, prompt, schema):

@@ -73,6 +73,40 @@ async def test_hybrid_ranks_and_filters(knowledge_index, mode):
     assert not await search(**args, kind="service")
 
 
+async def test_reviewed_card_checks_applicability_without_embedding(knowledge_index, monkeypatch):
+    embed = AsyncMock(side_effect=AssertionError("unexpected embedding"))
+    monkeypatch.setattr(cloud, "embed", embed)
+    args = {"query": "обучение", "document_id": "education", "curated_only": True}
+    hits = await search(**args, category="TAX_DEDUCTION", year=2025)
+    assert len(hits) == 1 and hits[0].curated and hits[0].document_id == "education"
+    assert not await search(**args, category="TAX_DEDUCTION", year=2023)
+    assert not await search(**args, category="TAX_DEDUCTION", year=2099)
+    assert not await search(**args, category="ACCOUNT", year=2025)
+    embed.assert_not_awaited()
+
+
+async def test_login_after_handoff_uses_reviewed_card(knowledge_index, monkeypatch):
+    from pydantic import SecretStr
+
+    from citizen_support.agent.planning import local_plan
+    from citizen_support.agent.policy import Plan, make_task
+    from citizen_support.agent.workflow import respond
+    from citizen_support.core.config import settings
+
+    previous = make_task(local_plan("Соедините с оператором", [])[0], 1)
+    question = "- Как войти в личный кабинет налогоплательщика?"
+    echo = local_plan(question, [])[0]
+    echo.action, echo.question, echo.continues = "clarify", question, 1
+    generate = AsyncMock(return_value=Plan(intents=[echo]))
+    monkeypatch.setattr(settings, "llm_api_key", SecretStr("fake"))
+    monkeypatch.setattr(cloud, "generate", generate)
+    old, reply = await respond(question, [previous], [question])
+    assert old == previous and old.requires_human
+    assert reply.decision == "ANSWER" and "ЕСИА" in reply.reply
+    assert [s.document_id for s in reply.draft.sources] == ["account"]
+    generate.assert_awaited_once()
+
+
 async def test_revision_and_region_boundaries(knowledge_index, tmp_path, monkeypatch, database):
     original = ROOT / "sources.json"
     manifest = tmp_path / "sources.json"
