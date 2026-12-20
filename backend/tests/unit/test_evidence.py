@@ -78,6 +78,47 @@ def test_numbers_are_compared_as_values_not_substrings() -> None:
     )
     verdict = Verdict(supported=[True], applicable=True, complete=True, conflict=False)
     assert validate(proposal, verdict, [source]).status == "UNAVAILABLE"
+    other_paragraph = source.model_copy(
+        update={"excerpt": source.excerpt + "\nУсловия для лиц до 20 лет."}
+    )
+    assert validate(proposal, verdict, [other_paragraph]).status == "UNAVAILABLE"
+
+
+@pytest.mark.parametrize(
+    ("key", "text", "expected"),
+    [
+        ("p2", "За картой обратитесь лично в инспекцию, работающую с гражданами.", "READY"),
+        ("p2", "Пришлите логин и пароль от кабинета.", "UNAVAILABLE"),
+        ("p9", "Обратитесь в инспекцию.", "UNAVAILABLE"),
+    ],
+)
+async def test_grounding_resolves_paragraph_before_verification(monkeypatch, key, text, expected):
+    task = make_task(local_plan("Куда обратиться за регистрационной картой для входа?", [])[0], 1)
+    quote = "Получить регистрационную карту можно лично в инспекции, обслуживающей граждан."
+    source = SOURCE.model_copy(update={"excerpt": SOURCE.excerpt.splitlines()[0] + "\n" + quote})
+    calls = []
+
+    async def generate(system, prompt, schema):
+        calls.append(schema)
+        [item] = json.loads(prompt)
+        assert item["passages"][0]["paragraphs"]["p2"] == quote
+        if schema is Proposals:
+            result = {"claims": [{"text": text, "source_id": "1", "quote": key}]}
+        else:
+            assert schema is Verdicts and item["claims"][0]["quote"] == quote
+            result = {"supported": [True], "applicable": True}
+        return schema.model_validate(
+            {"answers": [dict(result, task_id=1, complete=True, conflict=False)]}
+        )
+
+    monkeypatch.setattr(cloud, "generate", generate)
+    draft = (await ground_batch([(task, [source])]))[1]
+    assert draft.status == expected
+    assert (Verdicts in calls) == (expected == "READY")
+    if expected == "READY":
+        assert draft.sources == [source] and draft.text == text
+    else:
+        assert draft.text is None
 
 
 @pytest.mark.parametrize("repaired", [True, False])
