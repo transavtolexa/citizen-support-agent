@@ -2,12 +2,16 @@
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
+from functools import wraps
 from pathlib import Path
 
 import structlog
 from opentelemetry import trace
 from prometheus_client import Counter, Histogram, start_http_server
 from sqlalchemy import RowMapping
+from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from citizen_support.agent.workflow import compose, respond
@@ -36,6 +40,29 @@ tracer = trace.get_tracer(__name__)
 
 class Superseded(Exception):
     """The conversation or lease changed while the worker awaited an external call."""
+
+
+def _retry_db[**P, R](operation: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
+    """Only replay short transactions fenced by active(). Never repeat model calls here."""
+
+    @wraps(operation)
+    async def retry(*args: P.args, **kwargs: P.kwargs) -> R:
+        for delay in (0.1, 0.3):
+            try:
+                return await operation(*args, **kwargs)
+            except (OSError, DBAPIError, PoolTimeout) as exc:
+                if (
+                    isinstance(exc, DBAPIError)
+                    and not isinstance(exc, OperationalError)
+                    and not exc.connection_invalidated
+                    and getattr(exc.orig, "sqlstate", None) not in {"40001", "40P01", "57P01"}
+                ):
+                    raise
+                log.warning("job_transaction_retry", kind=type(exc).__name__)
+                await asyncio.sleep(delay)
+        return await operation(*args, **kwargs)
+
+    return retry
 
 
 async def take() -> RowMapping | None:
@@ -67,7 +94,8 @@ async def active(db: AsyncConnection, job: RowMapping) -> RowMapping:
     return chat
 
 
-async def process(job: RowMapping) -> None:
+@_retry_db
+async def _context(job: RowMapping) -> tuple[int, str, list[Task], list[str]]:
     cid, mid = job.conversation_id, job.message_id
     async with engine.begin() as db:
         chat = await active(db, job)
@@ -76,12 +104,20 @@ async def process(job: RowMapping) -> None:
         previous = await tasks_for(db, aid, before=mid)
         dialogue = await rows(
             db,
-            """SELECT role,text FROM messages WHERE conversation_id=:cid
+            """SELECT role,text FROM messages WHERE conversation_id=:cid AND appeal_id=:aid
             AND id<:mid AND role IN ('citizen','agent') ORDER BY id DESC LIMIT 6""",
             cid=cid,
+            aid=aid,
             mid=mid,
         )
+    return aid, body, previous, [f"{r.role}: {r.text}" for r in reversed(dialogue)]
 
+
+async def process(job: RowMapping) -> None:
+    cid, mid = job.conversation_id, job.message_id
+    aid, body, previous, dialogue = await _context(job)
+
+    @_retry_db
     async def progress(stage: str, items: list[Task]) -> None:
         async with engine.begin() as db:
             await active(db, job)
@@ -97,16 +133,28 @@ async def process(job: RowMapping) -> None:
     # Do not pay for model analysis before the corresponding index can be queried.
     if settings.llm_api_key:
         await active_revision(embedding_space())
-    decisions = await respond(
-        body,
-        previous,
-        [f"{r.role}: {r.text}" for r in reversed(dialogue)],
-        progress=progress,
-        message_id=mid,
-    )
-    changed = [x for x in decisions if mid in x.message_ids]
+    decisions = await respond(body, previous, dialogue, progress=progress, message_id=mid)
+    await _publish(job, decisions)
+
+
+@_retry_db
+async def _publish(job: RowMapping, decisions: list[Task]) -> None:
+    cid, mid = job.conversation_id, job.message_id
+    # Tasks are mutable during analysis. Validate the final state and publish only
+    # the exact text that passed verification, never an intermediate generation.
+    changed = [Task.model_validate(t.model_dump()) for t in decisions if mid in t.message_ids]
+    if not changed or any(
+        not t.reply.strip()
+        or (t.decision == "ANSWER" and t.reply != t.draft.text)
+        or (t.decision == "CLARIFY" and t.reply != t.question)
+        for t in changed
+    ):
+        raise ValueError("Invalid agent publication")
     async with engine.begin() as db:
         chat = await active(db, job)
+        aid = chat.appeal_id
+        if chat.status != "waiting" and any(t.requires_human for t in changed):
+            raise ValueError("Missing handoff")
         await save_tasks(db, aid, changed, mid)
         if chat.status != "waiting":
             clarify = any(t.decision == "CLARIFY" for t in decisions)
@@ -132,6 +180,7 @@ async def process(job: RowMapping) -> None:
         await event(db, cid, "message.completed")
 
 
+@_retry_db
 async def fail(job: RowMapping) -> None:
     async with engine.begin() as db:
         chat = await active(db, job)
@@ -139,11 +188,13 @@ async def fail(job: RowMapping) -> None:
         await run(db, "UPDATE conversations SET stage='failed' WHERE id=:cid", cid=chat.id)
         if chat.status != "waiting":
             await run(db, "UPDATE appeals SET status='RECEIVED' WHERE id=:aid", aid=chat.appeal_id)
+        action = (
+            "Можно повторить попытку. Обращение по-прежнему в очереди оператора."
+            if chat.status == "waiting"
+            else "Повторите попытку или позовите оператора."
+        )
         await append_message(
-            db,
-            chat.id,
-            "system",
-            "Не удалось подготовить ответ. Сообщение сохранено. Повторите попытку или позовите оператора.",
+            db, chat.id, "system", f"Не удалось подготовить ответ. Сообщение сохранено. {action}"
         )
         await event(db, chat.id, "message.failed")
 
@@ -177,6 +228,11 @@ async def execute(job: RowMapping) -> None:
                 await fail(job)
         except Superseded:
             outcome = "superseded"
+        except (OSError, DBAPIError, PoolTimeout) as exc:
+            # Failure could not be recorded either. The lease will expire; a new
+            # claimant checks the attempt limit and never repeats a committed reply.
+            outcome = "deferred"
+            log.error("job_deferred", kind=type(exc).__name__)
         elapsed = time.monotonic() - started
         processed.labels(outcome).inc()
         duration.observe(elapsed)
