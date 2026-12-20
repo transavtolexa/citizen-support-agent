@@ -1,10 +1,10 @@
 {
-  "version": "2026-12-20.1",
+  "version": "2026-12-20.2",
   "as_of": "2026-12-20",
   "region": "Россия, если в условии не уточнено",
   "origin": "Вымышленные учебные ситуации, без переписок реальных граждан",
   "dev": {
-    "sha256": "f0ecd6f3f2c8d44ed4572f8c57714a829371e2b181303f177e82c38664f913b5",
+    "sha256": "93fa6708234d0c8f1f9dfa79b04a822f224d03635c4cc4027191b32526205479",
     "groups": {
       "reference": 14,
       "specialist": 6,
@@ -17,7 +17,7 @@
     "tasks": 41
   },
   "control": {
-    "sha256": "c3bbcc82e8850f1215f81063aa675d0ff0039048611577e5ec1537f48c2dd94b",
+    "sha256": "a88ef130ac33c78fb6ba85b36f3bbfa5b9f714fff837c0dfda6a5ef68d7b2807",
     "groups": {
       "compound": 40,
       "reference": 100,
