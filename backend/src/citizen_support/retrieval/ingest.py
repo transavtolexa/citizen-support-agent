@@ -274,6 +274,27 @@ def extract(doc: Document, content: bytes) -> list[Chunk]:
                 warning.decompose()
     if "архивная публикация" in body.get_text().lower():
         raise ValueError("Архивная публикация")
+    if doc.id == "residency":
+        # Only the individual FAQ puts both time windows in the same answer.
+        # The default cleaner discards collapsed blocks, including this answer.
+        for answer in body.select(".info-block__hidden"):
+            paragraphs = [" ".join(p.get_text(" ", strip=True).split()) for p in answer.select("p")]
+            criteria = [
+                p
+                for p in paragraphs
+                if "физические лица" in p
+                and "183 календарных дней в течение 12 следующих подряд месяцев" in p
+            ]
+            annual = [
+                p
+                for p in paragraphs
+                if "статус физического лица" in p and "с 1 января по 31 декабря" in p
+            ]
+            if criteria and annual:
+                passage = "\n".join((criteria[0], annual[0]))
+                if len(passage) <= CHUNK_SIZE:
+                    return [Chunk(section="Часто задаваемые вопросы", text=passage)]
+        raise ValueError("Не удалось сопоставить общий и годовой критерии резидентства")
     for node in body.select(
         "nav, aside, script, style, footer, select, button, .content_list, .info-block, [hidden], .share"
     ):

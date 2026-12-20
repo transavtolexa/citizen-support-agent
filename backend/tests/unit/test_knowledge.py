@@ -188,3 +188,24 @@ def test_unrelated_business_topics_and_local_exemptions_do_not_leak():
         <ol><li>Специальные условия получения льготы для этой территории.</li></ol>
         <h2>Уплата</h2><p>Общий порядок уплаты транспортного налога.</p></article>"""
     assert [c.section for c in extract(transport, page.encode())] == ["Уплата"]
+
+
+def test_residency_keeps_both_periods_from_one_personal_answer():
+    doc = next(d for d in registry() if d.id == "residency")
+    assert doc.category == "NDFL"
+    general = "183 календарных дней в течение 12 следующих подряд месяцев"
+    final = "с 1 января по 31 декабря"
+    assert general in doc.answer and final in doc.answer
+    html = f"""<title>{doc.match}</title><article>
+        <p>Порядок обращения для организаций.</p>
+        <div class="info-block"><div class="info-block__hidden">
+            <p>По общему правилу физические лица находятся в РФ не менее {general}.</p>
+            <p>Другой вопрос.</p>
+            <p>Итоговый статус физического лица за год определяется {final}.</p>
+        </div></div></article>"""
+    (passage,) = extract(doc, html.encode())
+    assert general in passage.text and final in passage.text
+    assert "организаций" not in passage.text and "Другой" not in passage.text
+    separate = html.replace("Другой вопрос.", '</p></div><div class="info-block__hidden"><p>')
+    with pytest.raises(ValueError, match="резидентства"):
+        extract(doc, separate.encode())
