@@ -149,3 +149,54 @@ async def test_budgeted_failure_remains_reserved_and_never_retries(apis, monkeyp
     with closing(sqlite3.connect(path)) as db:
         amount, cost = db.execute("SELECT reserved,actual FROM charges").fetchone()
         assert amount > 0 and cost is None
+
+
+@pytest.mark.parametrize(("retry", "attempts"), [("2", 3), ("1000", 1), ("invalid", 1)])
+async def test_rate_limit_respects_retry_after(apis, monkeypatch, retry, attempts):
+    import httpx2
+    from openai import APIStatusError
+
+    chat, _ = apis
+    monkeypatch.setattr(cloud, "_breakers", {"llm": cloud.Breaker()})
+    delay = AsyncMock()
+    monkeypatch.setattr(cloud.asyncio, "sleep", delay)
+    request = httpx2.Request("POST", "https://example.invalid/mock")
+    response = httpx2.Response(429, request=request, headers={"Retry-After": retry})
+    chat.side_effect = APIStatusError("do not expose", response=response, body=None)
+    with pytest.raises(cloud.CloudError):
+        await cloud.generate("internal", "synthetic", Example)
+    assert chat.await_count == attempts and delay.await_count == attempts - 1
+    assert all(call.args[0] >= 2 for call in delay.await_args_list)
+
+
+@pytest.mark.parametrize("repeat_length", [True, False])
+async def test_recover_only_from_confirmed_truncation(apis, monkeypatch, tmp_path, repeat_length):
+    from citizen_support.integrations import budget
+
+    chat, _ = apis
+    path = tmp_path / "ledger"
+    monkeypatch.setattr(settings, "cloud_ledger_file", path)
+
+    def response(reason, body):
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    finish_reason=reason, message=SimpleNamespace(content=body, refusal=None)
+                )
+            ],
+            usage=SimpleNamespace(prompt_tokens=100, completion_tokens=17, total_tokens=125),
+        )
+
+    broken = response("length", "partial material")
+    chat.side_effect = [broken, broken if repeat_length else response("stop", '{"ok":true}')]
+    with cloud.measure_usage() as usage:
+        if repeat_length:
+            with pytest.raises(cloud.CloudError):
+                await cloud.generate("internal", "question", Example)
+        else:
+            assert (await cloud.generate("internal", "question", Example)).ok
+    assert chat.await_count == usage.metered_calls == usage.llm_calls == 2
+    assert usage.output_tokens == 50
+    assert budget.held(path) == (budget.RATES["prompt"] * 200 + budget.RATES["completion"] * 50)
+    assert [a.kwargs["reasoning_effort"] for a in chat.await_args_list] == ["low", "minimal"]
+    assert "partial material" not in str(chat.await_args_list[1])

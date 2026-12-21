@@ -38,6 +38,10 @@ class CloudError(RuntimeError):
     """Safe provider error. Never exposes prompts, API responses or credentials."""
 
 
+class _Truncated(CloudError):
+    """The provider confirmed usage and explicitly reported the output limit."""
+
+
 @dataclass
 class Usage:
     metered_calls: int = 0
@@ -147,6 +151,7 @@ async def _call[T](operation: Operation, model: str, action: Callable[[], Awaita
     breaker = _breakers[operation]
     attempts = 1 if settings.cloud_ledger_file else 3
     for attempt in range(attempts):
+        wait_seconds = 0.0
         if breaker.retry_at > time.monotonic():
             raise CloudError("Провайдер временно недоступен")
         async with quota():
@@ -167,8 +172,22 @@ async def _call[T](operation: Operation, model: str, action: Callable[[], Awaita
             except (budget.BudgetError, sqlite3.Error) as exc:
                 outcome = "budget"
                 raise CloudError("Облачный вызов остановлен контролем затрат") from exc
+            except _Truncated:
+                outcome = "length"
+                raise
             except APIStatusError as exc:
                 outcome = str(exc.status_code)
+                if exc.status_code == 429:
+                    retry = exc.response.headers.get("retry-after", "").strip()
+                    if retry:
+                        # Do not retry early when the requested delay exceeds our deadline,
+                        # or when the provider sent an unsupported date rather than seconds.
+                        if (
+                            not re.fullmatch(r"[0-9]{1,6}", retry)
+                            or int(retry) > settings.cloud_timeout
+                        ):
+                            raise CloudError("Повтор отложен провайдером") from None
+                        wait_seconds = float(retry)
                 if exc.status_code not in (408, 429) and exc.status_code < 500:
                     raise CloudError(f"Cloud.ru HTTP {outcome}") from None
             except (TimeoutError, APIConnectionError):
@@ -189,7 +208,7 @@ async def _call[T](operation: Operation, model: str, action: Callable[[], Awaita
                 )
         breaker.failure()
         if attempt + 1 < attempts:
-            await asyncio.sleep(random.uniform(0.15, 0.35) * (2**attempt))
+            await asyncio.sleep(max(wait_seconds, random.uniform(0.15, 0.35) * (2**attempt)))
     raise CloudError("Исчерпаны попытки запроса в Cloud.ru")
 
 
@@ -218,6 +237,7 @@ async def generate[T: BaseModel](
 ) -> T:
     client = _client("llm")
     selected = model or settings.llm_model
+    concise = False
 
     async def request() -> T:
         async with _meter(selected) as record:
@@ -235,7 +255,9 @@ async def generate[T: BaseModel](
                         "strict": True,
                     },
                 },
-                reasoning_effort="low" if selected == "openai/gpt-oss-120b" else omit,
+                reasoning_effort=("minimal" if concise else "low")
+                if selected == budget.GPT
+                else omit,
                 max_tokens=budget.MAX_OUTPUT,
                 temperature=0,
             )
@@ -251,6 +273,14 @@ async def generate[T: BaseModel](
             _track("input_tokens", record.input_tokens)
             _track("output_tokens", record.output_tokens)
         choice = response.choices[0]
+        if (
+            choice.finish_reason == "length"
+            and response.usage
+            and record.input_tokens > 0
+            and not choice.message.refusal
+            and selected == budget.GPT
+        ):
+            raise _Truncated("Превышен лимит генерации")
         if choice.finish_reason != "stop" or not choice.message.content or choice.message.refusal:
             log.warning(
                 "completion_unavailable",
@@ -260,7 +290,14 @@ async def generate[T: BaseModel](
             raise ValueError("Incomplete completion")
         return schema.model_validate_json(choice.message.content, strict=True)
 
-    return await _call("llm", selected, request)
+    try:
+        return await _call("llm", selected, request)
+    except _Truncated:
+        # A partial JSON document must never enter a prompt or reach an end user.
+        # A fresh call acquires its own quota slot and budget reservation.
+        concise = True
+        system += "\nВерни компактный JSON без повторов. Сохрани все задачи и условия."
+        return await _call("llm", selected, request)
 
 
 def embedding_space() -> str:
