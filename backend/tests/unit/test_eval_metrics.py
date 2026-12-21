@@ -97,6 +97,18 @@ def test_manual_and_unsupported_answers() -> None:
     assert s["automation"]["value"] == 1 and s["correct_automation"]["value"] == 0
 
 
+def test_review_completeness_is_explicit_and_includes_missing_answers() -> None:
+    missing = SINGLE.model_copy(update={"id": "missing"})
+    rows = {"a": outcome(SINGLE, P)}
+    assert score([SINGLE], rows, {"a": R}, "agent")["answer_completeness"] is None
+    for complete in (True, False):
+        review = R.model_copy(update={"matches": [M.model_copy(update={"complete": complete})]})
+        report = score([SINGLE, missing], rows, {"a": review}, "agent")
+        assert report["answer_completeness"]["value"] == int(complete) / 2
+        assert report["correct_automation"]["value"] == int(complete) / 2
+        assert report["answer_accuracy"]["value"] == int(complete) / 2
+
+
 def test_adjudicate_blind_matches_and_first_required_step() -> None:
     handoff = P.model_copy(
         update={"task_id": 8, "decision": "ESCALATE", "escalation_reason": "risk"}

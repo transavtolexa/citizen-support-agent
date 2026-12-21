@@ -110,6 +110,8 @@ class Match(Record):
     goal: int = Field(ge=1)
     task_id: int = Field(ge=1)
     correct: bool
+    # Older review packets did not collect completeness as a separate judgment.
+    complete: bool | None = None
     supported: bool
     understandable: bool
     notes: str | None = None

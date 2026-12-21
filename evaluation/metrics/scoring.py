@@ -134,6 +134,11 @@ def score(
             if goal.decision == "ANSWER":
                 answers += 1
                 counts["expected_answers"] += 1
+                if match and match.complete is None:
+                    counts["unrated_completeness"] += 1
+                counts["complete_answers"] += bool(
+                    match and match.complete and after and after.decision == "ANSWER"
+                )
                 counts["grounded"] += bool(
                     match
                     and match.supported
@@ -143,6 +148,7 @@ def score(
                 )
                 valid &= bool(
                     match
+                    and match.complete is not False
                     and match.supported
                     and after
                     and any(s.startswith("https://") for s in after.sources)
@@ -204,6 +210,9 @@ def score(
         "decomposition_accuracy": fraction(counts["exact_tasks"], n),
         "task_precision": fraction(counts["matched"], counts["extracted"]),
         "source_support": fraction(counts["grounded"], counts["expected_answers"]),
+        "answer_completeness": None
+        if counts["unrated_completeness"]
+        else fraction(counts["complete_answers"], counts["expected_answers"]),
         "task_accuracy": fraction(counts["task_accuracy"], counts["tasks"]),
         "task_recall": fraction(counts["matched"], counts["tasks"]),
         "compound_task_recall": fraction(counts["compound_matched"], counts["compound_tasks"]),

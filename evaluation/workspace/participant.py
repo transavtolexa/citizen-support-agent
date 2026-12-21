@@ -307,7 +307,8 @@ def _rating(path: Path, row: sqlite3.Row, body: RatingInput) -> Data:
             Match(
                 goal=pair.goal,
                 task_id=pair.task_id,
-                correct=pair.correct and pair.complete and pair.handoff,
+                correct=pair.correct and pair.handoff,
+                complete=pair.complete,
                 supported=pair.supported,
                 understandable=pair.understandable,
                 notes=mask(pair.notes) if pair.notes else None,
