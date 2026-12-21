@@ -529,3 +529,96 @@ def test_single_metered_job_and_write_once_results(coordinator: TestClient, monk
     assert coordinator.post(uri, json=body | dict(mode="chat", limit_rub=80)).status_code == 409
     (store.name_path("guarded") / "agent.jsonl").write_text("")
     assert coordinator.get(uri).status_code == 409
+
+
+def test_usability_sessions_need_no_model_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store, "ROOT", tmp_path / "research")
+    with TestClient(app, base_url=URL, headers=HEADERS) as client:
+        pwd = (store.ROOT / "coordinator_password").read_text().strip()
+        assert client.post("login", json={"password": pwd}).is_success
+        assert client.get("runs").json() == []
+        empty = client.get("usability").json()
+        assert empty["observations"] == [] and empty["all"]["success_rate"] is None
+        assert empty["all"]["mean_seconds"] is None and empty["groups"]["operator"]["n"] == 0
+        row = dict(
+            session="S-ADF48451",
+            role="citizen",
+            device="desktop",
+            task="source",
+            outcome="success",
+            seconds=8,
+            ease=4,
+        )
+        assert client.post("usability", json=row).is_success
+        assert client.post("usability", json=row).status_code == 409
+        for changes in (dict(task="ask", device="mobile"), dict(task="reply", role="operator")):
+            assert client.post("usability", json=row | changes).status_code == 409
+        assert client.post(
+            "usability", json=row | dict(task="ask", outcome="assisted", seconds=12, ease=None)
+        ).is_success
+    # A service restart must keep the original measurements on the volume.
+    with TestClient(app, base_url=URL, headers=HEADERS) as client:
+        assert client.post("login", json={"password": pwd}).is_success
+        data = client.get("usability").json()
+        assert data["all"] == dict(
+            n=2, sessions=1, success_rate=0.5, successes=1, mean_seconds=10, mean_ease=4, rated=1
+        )
+        assert data["groups"]["citizen"] == data["groups"]["desktop"] == data["all"]
+        assert data["groups"]["source"]["success_rate"] == 1
+        assert data["groups"]["ask"]["mean_ease"] is None
+
+
+def test_usability_authorization_and_input_contract(coordinator: TestClient) -> None:
+    member = invite(coordinator, "manual", "M")
+    row = dict(
+        session="S-70AD7FAB",
+        role="operator",
+        device="mobile",
+        task="verify",
+        outcome="failed",
+        seconds=20.5,
+        ease=None,
+    )
+    assert member.get("usability").status_code == 403
+    assert member.get("usability.csv").status_code == 403
+    assert member.post("usability", json=row).status_code == 403
+    assert member.post("usability/import", json={"content": "bad"}).status_code == 403
+    for changes in (
+        dict(session="Name"),
+        dict(task="call"),
+        dict(notes="secret"),
+        dict(ease=0),
+        dict(ease=6),
+        dict(seconds=0),
+        dict(seconds=True),
+        dict(seconds=86401),
+    ):
+        response = coordinator.post("usability", json=row | changes)
+        assert response.status_code == 422 and "secret" not in response.text
+    data = coordinator.post("usability", json=row).json()
+    assert data["groups"]["mobile"]["success_rate"] == 0
+    assert data["groups"]["operator"]["mean_seconds"] == 20.5
+
+
+def test_usability_csv_validates_the_whole_batch(coordinator: TestClient) -> None:
+    url = "usability/import"
+    header = coordinator.get("usability.csv").content.decode("utf-8-sig")
+    assert header == "session,role,device,task,outcome,seconds,ease\r\n"
+    first = "S-123ABCDE,operator,desktop,keyboard,success,11.5,4\r\n"
+    second = "S-FEEDABBA,citizen,mobile,history,failed,21.5,\r\n"
+    for content, code in (
+        (header, 422),
+        (header + first + first, 409),
+        (header + first + second.replace("21.5", "nan"), 422),
+        (header + first + second.replace("history", "=SUM(1)"), 422),
+        (header + first + second.replace("failed", "failed,x"), 422),
+    ):
+        assert coordinator.post(url, json={"content": content}).status_code == code
+        assert coordinator.get("usability").json()["observations"] == []
+    content = "\ufeff" + header + first + second
+    data = coordinator.post(url, json={"content": content}).json()
+    assert data["all"]["sessions"] == data["all"]["n"] == 2
+    assert coordinator.get("usability.csv").content.decode("utf-8") == content
+    assert coordinator.post(url, json={"content": content}).status_code == 409

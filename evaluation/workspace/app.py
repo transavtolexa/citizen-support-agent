@@ -13,7 +13,7 @@ from pydantic import Field
 from citizen_support.database.db import engine
 from citizen_support.integrations import cloud
 
-from . import exchange, paid, participant, runs, store
+from . import exchange, paid, participant, runs, store, usability
 
 
 @asynccontextmanager
@@ -97,5 +97,6 @@ def logout(request: Request, response: Response) -> dict[str, bool]:
 api.include_router(runs.router)
 api.include_router(participant.router)
 api.include_router(exchange.router)
+api.include_router(usability.router)
 api.include_router(paid.router)
 app.include_router(api)

@@ -114,6 +114,10 @@ def initialize() -> None:
         CREATE TABLE IF NOT EXISTS timing(
             run TEXT, item TEXT, owner TEXT, turn INTEGER, event TEXT, at REAL, active REAL
         );
+        CREATE TABLE IF NOT EXISTS usability(
+            session TEXT, role TEXT, device TEXT, task TEXT, outcome TEXT, seconds REAL, ease INTEGER,
+            PRIMARY KEY(session,task)
+        );
         """)
         (ROOT / "state.sqlite").chmod(0o600)
 
