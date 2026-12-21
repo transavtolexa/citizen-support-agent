@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Sequence
+from math import sqrt
 from statistics import mean
 from typing import Any
 
@@ -11,6 +12,37 @@ from evaluation.schema import Case, Mode, Result, Review
 
 def fraction(n: float, d: int) -> dict[str, float | None]:
     return {"numerator": n, "denominator": d, "value": n / d if d else None}
+
+
+def interval(hits: int, n: int) -> tuple[float, float] | None:
+    """Approximate two-sided Wilson interval for appeal-level binary events."""
+    if not 0 <= hits <= n:
+        raise ValueError("Invalid binary counts")
+    if n < 20:
+        return None
+    z = 1.959963984540054
+    center = hits + z**2 / 2
+    radius = z * sqrt(hits * (1 - hits / n) + z**2 / 4)
+    return max(0.0, (center - radius) / (n + z**2)), min(1.0, (center + radius) / (n + z**2))
+
+
+def classification(
+    expected: Counter[str], predicted: Counter[str], tp: Counter[str]
+) -> dict[str, Any]:
+    categories = {}
+    for category in sorted(expected.keys() | predicted.keys()):
+        hits = tp[category]
+        categories[category] = {
+            "precision": fraction(hits, predicted[category]),
+            "recall": fraction(hits, expected[category]),
+            "f1": fraction(2 * hits, predicted[category] + expected[category]),
+        }
+    return {
+        "classification": categories,
+        "macro_f1": mean(float(categories[c]["f1"]["value"] or 0) for c in expected),
+        "micro_precision": fraction(tp.total(), predicted.total()),
+        "micro_recall": fraction(tp.total(), expected.total()),
+    }
 
 
 def ranking(relevant: set[str], retrieved: Sequence[str], k: int) -> tuple[float, float, float]:
@@ -66,9 +98,11 @@ def score(
             counts["compound_tasks"] += len(goals)
             counts["compound_matched"] += len(paired)
         counts["matched"] += len(paired)
+        counts["extracted"] += len(ids)
         counts["errors"] += bool(row.error)
         ok = not row.error and bool(final)
         complete = ok and len(paired) == len(goals) == len(ids) and set(final) == ids
+        counts["exact_tasks"] += complete
         auto = (
             complete
             and mode != "manual"
@@ -99,6 +133,14 @@ def score(
                 timely &= bool(match and timeline.get(match.task_id) == 1 + len(goal.clarify))
             if goal.decision == "ANSWER":
                 answers += 1
+                counts["expected_answers"] += 1
+                counts["grounded"] += bool(
+                    match
+                    and match.supported
+                    and after
+                    and after.decision == "ANSWER"
+                    and any(s.startswith("https://") for s in after.sources)
+                )
                 valid &= bool(
                     match
                     and match.supported
@@ -155,20 +197,13 @@ def score(
             errors.append(case.id)
 
     n = len(cases)
-    categories = {}
-    for category in sorted(expected.keys() | predicted.keys()):
-        hits = tp[category]
-        categories[category] = {
-            "precision": fraction(hits, predicted[category]),
-            "recall": fraction(hits, expected[category]),
-            "f1": fraction(2 * hits, predicted[category] + expected[category]),
-        }
-    f1 = [float(categories[c]["f1"]["value"] or 0) for c in expected]
     report: dict[str, Any] = {
         "n": n,
-        "classification": categories,
-        "macro_f1": mean(f1),
+        **classification(expected, predicted, tp),
         "accuracy": fraction(counts["accuracy"], n),
+        "decomposition_accuracy": fraction(counts["exact_tasks"], n),
+        "task_precision": fraction(counts["matched"], counts["extracted"]),
+        "source_support": fraction(counts["grounded"], counts["expected_answers"]),
         "task_accuracy": fraction(counts["task_accuracy"], counts["tasks"]),
         "task_recall": fraction(counts["matched"], counts["tasks"]),
         "compound_task_recall": fraction(counts["compound_matched"], counts["compound_tasks"]),
@@ -192,6 +227,19 @@ def score(
         "operator_minutes": fraction(sum(labor), n) if len(labor) == n else None,
         "rub_per_appeal": fraction(sum(costs), n) if len(costs) == n and mode != "manual" else None,
         "errors": errors,
+    }
+    report["intervals_95"] = {
+        metric: interval(report[metric]["numerator"], report[metric]["denominator"])
+        for metric in (
+            "accuracy",
+            "decomposition_accuracy",
+            "priority_accuracy",
+            "recipient_accuracy",
+            "automation",
+            "correct_automation",
+            "escalation_recall",
+            "answer_accuracy",
+        )
     }
     if mode == "agent":
         for col, name in enumerate((f"recall@{k}", "mrr", f"precision@{k}")):

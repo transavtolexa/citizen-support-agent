@@ -118,3 +118,20 @@ def test_adjudicate_blind_matches_and_first_required_step() -> None:
 def test_rank_unique_documents() -> None:
     assert ranking({"one", "two"}, ["x", "x", "two", "one"], 2) == (0.5, 0.5, 0.5)
     assert ranking({"one"}, [], 3) == (0, 0, 0)
+
+
+def test_appeal_intervals_and_grounding_denominators():
+    from evaluation.metrics.scoring import interval
+
+    assert interval(0, 0) is None
+    assert interval(3, 10) is None
+    assert interval(10, 20) == pytest.approx((0.299298, 0.700702), abs=1e-6)
+    assert interval(20, 20) == pytest.approx((0.838875, 1), abs=1e-6)
+    with pytest.raises(ValueError):
+        interval(21, 20)
+    extra = P.model_copy(update={"task_id": 10, "category": "ACCOUNT"})
+    s = score([SINGLE], {"a": outcome(SINGLE, P, extra)}, {"a": R}, "agent")
+    assert s["decomposition_accuracy"]["value"] == 0
+    assert s["task_precision"]["value"] == s["micro_precision"]["value"] == 0.5
+    assert s["source_support"]["value"] == s["micro_recall"]["value"] == 1
+    assert s["intervals_95"]["accuracy"] is None

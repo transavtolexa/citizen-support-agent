@@ -72,7 +72,7 @@ def report(path: Path, ratings: Path) -> dict[str, Any]:
     for item in ratings_list:
         mode, case_id = assignments[item.blind_id]
         reviews[mode][case_id] = item
-    metrics = {}
+    metrics: dict[str, dict[str, Any]] = {}
     for mode, judgments in reviews.items():
         if digest(path / f"{mode}.jsonl") != key["files"][mode]:
             raise ValueError("Results changed since blinding")
@@ -82,4 +82,12 @@ def report(path: Path, ratings: Path) -> dict[str, Any]:
             for name in sorted({c.group for c in cases})
         }
         metrics[mode] = {"all": score(cases, rows, judgments, mode), "groups": groups}
+    human = metrics.get("manual", {}).get("all", {}).get("operator_minutes")
+    for mode, aggregate in metrics.items():
+        if mode == "manual":
+            continue
+        current = aggregate["all"]["operator_minutes"]
+        aggregate["all"]["minutes_saved_per_appeal"] = (
+            human["value"] - current["value"] if human and current else None
+        )
     return {"protocol": spec, "review_sha256": digest(ratings), "metrics": metrics}
