@@ -15,6 +15,16 @@ from citizen_support.database.db import engine
 from citizen_support.integrations import budget, cloud
 from citizen_support.retrieval.index import active_revision
 
+FAQ = {
+    "faq-inn": "Как узнать свой ИНН?",
+    "faq-account": "Как войти в личный кабинет?",
+    "faq-declaration": "Как подать 3-НДФЛ онлайн?",
+    "faq-education": "Как получить вычет за обучение ребёнка в 2025 году?",
+    "faq-property": "Где найти налоговое уведомление?",
+    "faq-payment": "Как заплатить налоги онлайн?",
+    "faq-appointment": "Как записаться на приём в налоговую инспекцию?",
+}
+
 EXTRA = {
     "card": "Куда обратиться за регистрационной картой для входа в личный кабинет ФНС?",
     "guide": "Как войти в личный кабинет налогоплательщика?",
@@ -58,7 +68,7 @@ DEFAULT = (
 
 
 def scenarios() -> dict[str, str]:
-    cases = EXTRA.copy()
+    cases = EXTRA | FAQ
     for line in Path("data/evaluation/dev.jsonl").read_text().splitlines():
         case = json.loads(line)
         if case["group"] == "reference" or case["family"] not in cases:
@@ -74,7 +84,7 @@ def method(task: Task) -> str:
     return "RAG"
 
 
-async def run(output: Path, names: list[str]) -> None:
+async def run(output: Path, names: list[str], *, use_guides: bool = True) -> None:
     if (
         not settings.cloud_ledger_file
         or settings.demo
@@ -92,11 +102,16 @@ async def run(output: Path, names: list[str]) -> None:
             if await active_revision(cloud.embedding_space()) != revision:
                 raise RuntimeError("Индекс изменился")
             start = perf_counter()
-            result: dict[str, object] = {"case": name, "revision": revision}
+            result: dict[str, object] = {
+                "case": name,
+                "revision": revision,
+                "use_guides": use_guides,
+            }
             with cloud.measure_usage() as usage:
                 try:
-                    tasks = await respond(prompts[name], [], [])
-                except (cloud.CloudError, ValueError, ExceptionGroup) as exc:
+                    async with asyncio.timeout(settings.job_timeout):
+                        tasks = await respond(prompts[name], [], [], use_guides=use_guides)
+                except (cloud.CloudError, ValueError, TimeoutError, ExceptionGroup) as exc:
                     result["error"] = type(exc).__name__
                 else:
                     result["tasks"] = [
@@ -117,7 +132,7 @@ async def run(output: Path, names: list[str]) -> None:
             result.update(ms=round(1000 * (perf_counter() - start)), usage=asdict(usage))
             print(json.dumps(result, ensure_ascii=False), file=stream, flush=True)
             print("RESULT", name, result["ms"], usage.llm_calls, usage.embedding_calls)
-            if result.get("error") in ("CloudError", "ExceptionGroup"):
+            if usage.metered_calls != usage.llm_calls + usage.embedding_calls:
                 break
 
 
@@ -125,10 +140,22 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("cases", nargs="*")
+    parser.add_argument("--faq", action="store_true", help="Семь типовых вопросов по тематикам")
+    parser.add_argument(
+        "--without-guides",
+        action="store_true",
+        help="Передать задачи через генерацию и проверку вместо выдачи готовой справки",
+    )
     args = parser.parse_args()
+    if args.faq and args.cases:
+        parser.error("Choose either --faq or explicit cases")
     configure()
     try:
-        await run(args.output, args.cases or list(DEFAULT))
+        await run(
+            args.output,
+            list(FAQ) if args.faq else args.cases or list(DEFAULT),
+            use_guides=not args.without_guides,
+        )
     finally:
         await cloud.close()
         await engine.dispose()

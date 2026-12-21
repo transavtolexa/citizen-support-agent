@@ -74,3 +74,16 @@ def test_first_filing_can_use_instructions_but_an_unrecognized_filing_cannot():
     ]:
         task = make_task(local_plan(text, [])[0], 1)
         assert guide_for(text, task) == expected
+
+
+def test_development_guide_comparison_covers_all_categories():
+    from evaluation.diagnostics import FAQ, scenarios
+
+    topics = set()
+    for name, prompt in FAQ.items():
+        assert scenarios()[name] == prompt
+        [intent] = local_plan(prompt, [])
+        task = make_task(intent, 1)
+        assert guide_for(prompt, task)
+        topics.add(task.category)
+    assert len(topics) == 7
