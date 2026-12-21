@@ -169,10 +169,19 @@ export function Participant(props: Props) {
   const status = work.data
   const item = status?.current
   const docs = materials.data
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (item && !item.paused) {
+      title.current?.focus({ preventScroll: true })
+      title.current?.closest('main')?.scrollTo?.(0, 0)
+    }
+  }, [item])
   return (
     <div className="lab-wrap lab-stack">
       <div className="lab-row">
-        <h1 className="grow">{roles[props.role]}</h1>
+        <h1 ref={title} tabIndex={-1} className="grow">
+          {roles[props.role]}
+        </h1>
         {status && <Completion {...status} />}
       </div>
       {work.error && <ErrorNote error={work.error} retry={() => work.refetch()} />}

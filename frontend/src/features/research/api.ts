@@ -38,6 +38,7 @@ export type Run = {
   spec: Record<string, unknown>
   participants: (Progress & { name: string; role: Role; revoked: boolean })[]
   ready: string[]
+  files?: string[]
   disputed: number
   invalid_audits: number
 }

@@ -8,7 +8,9 @@ import { categories } from '../operator/labels'
 
 type AutoMode = Exclude<Mode, 'manual'>
 type Metric = number | { value: number | null; denominator?: number } | null
-type SetOfMetrics = Record<string, Metric>
+type SetOfMetrics = Record<string, Metric> & {
+  intervals_95?: Record<string, [number, number] | null>
+}
 type AutomaticRun = {
   enabled: boolean
   reason: string | null
@@ -35,6 +37,17 @@ const states = {
 const labels: Record<string, string> = {
   accuracy: 'Точность классификации',
   macro_f1: 'Macro-F1',
+  micro_precision: 'Микроточность',
+  micro_recall: 'Микрополнота',
+  topic_accuracy: 'Точность подтем',
+  decision_accuracy: 'Точность решений',
+  decomposition_accuracy: 'Точность декомпозиции',
+  task_precision: 'Точность выделения задач',
+  source_support: 'Подтверждённость источниками',
+  minutes_saved_per_appeal: 'Экономия на обращение, мин',
+  median_seconds: 'Медианное время, с',
+  single_recall_at_5: 'Recall@5 по одиночным задачам',
+  single_mrr: 'MRR по одиночным задачам',
   precision: 'Точность (Precision)',
   recall: 'Полнота (Recall)',
   f1: 'F1',
@@ -56,7 +69,7 @@ const labels: Record<string, string> = {
   missed_escalations: 'Пропущенные передачи',
   handoffs: 'Передачи',
   answer_accuracy: 'Достоверность ответов',
-  completeness: 'Полнота ответов',
+  answer_completeness: 'Полнота ответов',
   understandable: 'Понятность',
   solved: 'Решаемость',
   'recall@5': 'Recall@5',
@@ -77,6 +90,8 @@ const absolute = new Set([
   'extra_handoffs',
   'errors',
   'mean_seconds',
+  'median_seconds',
+  'minutes_saved_per_appeal',
   'cost_rub',
   'missed_escalations',
   'handoffs',
@@ -117,9 +132,15 @@ function Comparison({ data }: { data: Partial<Record<Mode, SetOfMetrics>> }) {
               <th scope="row">{labels[k]}</th>
               {columns.map((m) => {
                 const value = data[m]?.[k]
+                const interval = data[m]?.intervals_95?.[k]
                 return (
                   <td key={m}>
                     {format(k, value)}
+                    {interval && (
+                      <small>
+                        95% ДИ · {format(k, interval[0])} – {format(k, interval[1])}
+                      </small>
+                    )}
                     {typeof value === 'object' && value?.denominator != null && (
                       <small> n = {value.denominator}</small>
                     )}
@@ -149,25 +170,34 @@ function Launch({ state, run, mode }: { state: AutomaticRun; run: Run; mode: Aut
     state.enabled &&
     item.status === 'ready' &&
     !Object.values(state.modes).some((m) => m.status === 'running')
-  const valid = Number(cap) >= 3 && Number(cap) <= state.remaining_rub
+  const minimum = run.split === 'control' ? item.estimate_rub + 3 : 3
+  const valid = Number(cap) >= minimum && Number(cap) <= state.remaining_rub
   return (
     <section className="lab-card lab-stack">
       <div className="lab-row">
         <h2 className="grow">{modes[mode]}</h2>
-        <span className="tag">{states[item.status]}</span>
+        <span className="tag">
+          {item.status === 'ready' && !state.enabled ? 'Недоступно' : states[item.status]}
+        </span>
       </div>
       <Completion done={item.processed} total={item.total} />
       <p>
         Оценка стоимости — <b>{money(item.estimate_rub)}</b>
       </p>
+      {item.status === 'incomplete' && (
+        <div className="lab-warning" role="status">
+          Запуск прерван. Для повтора создайте новый эксперимент с другим именем. Частичные
+          результаты в отчёт не войдут.
+        </div>
+      )}
       {item.status === 'ready' && (
         <>
           <label>
             Лимит на запуск, ₽
             <input
               type="number"
-              placeholder="От 3 ₽"
-              min={3}
+              placeholder={'От ' + money(minimum)}
+              min={minimum}
               max={state.remaining_rub}
               step="any"
               value={cap}
@@ -177,7 +207,7 @@ function Launch({ state, run, mode }: { state: AutomaticRun; run: Run; mode: Aut
           </label>
           {cap &&
             (!valid ? (
-              <small>Введите сумму от 3 ₽ в пределах остатка.</small>
+              <small>Введите сумму от {money(minimum)} в пределах остатка.</small>
             ) : (
               Number(cap) < item.estimate_rub && (
                 <small>Лимит ниже оценки. Эксперимент может прерваться.</small>
@@ -195,7 +225,9 @@ function Launch({ state, run, mode }: { state: AutomaticRun; run: Run; mode: Aut
               '. Подтвердите списание в пределах этого лимита.'
             }
             confirm="Подтверждаю запуск"
-            onConfirm={() => send.mutate()}
+            onConfirm={() => {
+              if (enabled && valid && !send.isPending) send.mutate()
+            }}
           >
             <Button variant="primary" disabled={!enabled || !valid || send.isPending}>
               <Play />
@@ -232,8 +264,16 @@ export function Automatic({ run }: { run: Run }) {
           Доступно <b>{money(state.remaining_rub)}</b>. Каждый запуск требует подтверждения.
         </p>
         <small>
-          Тарифы на {state.price_date}, ₽ за миллион токенов · {state.rates.join(' / ')}
+          Тарифы на {state.price_date}, ₽ за миллион токенов · ввод / вывод / эмбеддинги —{' '}
+          {state.rates.join(' / ')}
         </small>
+        <p>
+          Оценка стоимости предварительная, по выборке разработки. Запуск остановится, если не
+          получится зарезервировать до 2,27 ₽ за вызов GPT.
+        </p>
+        {run.split === 'control' && (
+          <small>Для контроля нужен лимит не ниже оценки плюс 3 ₽ на резервирование.</small>
+        )}
         {state.reason && <div className="lab-warning">{state.reason}</div>}
         {query.error && <ErrorNote error={query.error} retry={() => query.refetch()} />}
       </div>

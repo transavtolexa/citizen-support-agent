@@ -41,6 +41,7 @@ const tabs = [
 const splits = { dev: 'Разработка', control: 'Контроль' }
 const downloads: Record<string, string> = {
   'run.json': 'Протокол',
+  'unresolved.jsonl': 'Замечания к эталонам',
   'submissions.jsonl': 'Записи ручной работы',
   'manual.jsonl': 'Ручная обработка',
   'chat.jsonl': 'Обычный чат',
@@ -192,8 +193,13 @@ function ParticipantList({ run }: { run: Run }) {
 function useRunAction(run: Run) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ path, body }: { path: string; body: object }) =>
-      post<Run>(runPath(run) + '/' + path, body),
+    mutationFn: async ({ path, body }: { path: string; body: object }) => {
+      const data =
+        'content' in body && body.content instanceof File
+          ? { ...body, content: await body.content.text() }
+          : body
+      return post<Run>(runPath(run) + '/' + path, data)
+    },
     onSuccess: () => client.invalidateQueries({ queryKey: ['runs'] }),
   })
 }
@@ -209,6 +215,10 @@ function Stage({ role, run }: { role: Role; run: Run }) {
         ? 'Сначала подтвердите контрольную разметку.'
         : ''
   const bad = role === 'audit' && run.invalid_audits > 0
+  const canSeal =
+    people.some((p) => p.done > 0) &&
+    people.every((p) => p.total === p.done) &&
+    !(role === 'review' && run.disputed)
   return (
     <section className="lab-card lab-stack">
       <div className="lab-row">
@@ -246,7 +256,8 @@ function Stage({ role, run }: { role: Role; run: Run }) {
       {!people.length && <p>Пока нет участников с этой ролью.</p>}
       {bad && (
         <div className="lab-warning">
-          Замечаний к разметке — {run.invalid_audits}. Завершение заблокировано.
+          Замечаний к разметке — {run.invalid_audits}. Выгрузите замечания в разделе «Файлы». После
+          исправления данных начните новый эксперимент.
         </div>
       )}
       {role === 'review' && run.disputed > 0 && (
@@ -271,7 +282,7 @@ function Stage({ role, run }: { role: Role; run: Run }) {
               confirm="Подтвердить"
               onConfirm={() => action.mutate({ path: 'seal', body: { role } })}
             >
-              <Button disabled={action.isPending || bad}>
+              <Button disabled={action.isPending || bad || !canSeal}>
                 {role === 'review' ? 'Сформировать отчёт' : 'Завершить этап'}
               </Button>
             </Confirm>
@@ -373,9 +384,8 @@ function Files({ run }: { run: Run }) {
           </label>
           <Button
             disabled={!input || action.isPending}
-            onClick={async () => {
-              if (input)
-                action.mutate({ path: 'import', body: { file, content: await input.text() } })
+            onClick={() => {
+              if (input) action.mutate({ path: 'import', body: { file, content: input } })
             }}
           >
             Импортировать
@@ -388,13 +398,7 @@ function Files({ run }: { run: Run }) {
         <h2>Экспорт</h2>
         <div className="lab-grid">
           {Object.entries(downloads)
-            .filter(([f]) => {
-              const type = f.split('.')[0]!
-              return (
-                ['run', 'checks', 'timing', 'submissions'].includes(type) ||
-                run.ready.includes(type === 'ratings' ? 'report' : type)
-              )
-            })
+            .filter(([f]) => run.files?.includes(f))
             .map(([f, label]) => (
               <a download={f} key={f} href={prefix + runPath(run) + '/export/' + f}>
                 {label} · {f}
@@ -430,7 +434,7 @@ function Experiment({ run }: { run: Run }) {
                 <div key={field}>
                   <dt>{label}</dt>
                   <dd>
-                    {!value
+                    {value == null || value === ''
                       ? 'Нет данных'
                       : field === 'created'
                         ? new Date(String(value)).toLocaleString('ru-RU')
