@@ -248,8 +248,8 @@ async def generate[T: BaseModel](
                 )
         if response.usage:
             _track("metered_calls", 1)
-            _track("input_tokens", response.usage.prompt_tokens)
-            _track("output_tokens", response.usage.completion_tokens)
+            _track("input_tokens", record.input_tokens)
+            _track("output_tokens", record.output_tokens)
         choice = response.choices[0]
         if choice.finish_reason != "stop" or not choice.message.content or choice.message.refusal:
             raise ValueError("Incomplete completion")
@@ -293,7 +293,7 @@ async def embed(inputs: list[str]) -> list[list[float]]:
                 )
         if result.usage:
             _track("metered_calls", 1)
-            _track("embedding_tokens", result.usage.prompt_tokens)
+            _track("embedding_tokens", record.embedding_tokens)
         rows = sorted(result.data, key=lambda row: row.index)
         if [row.index for row in rows] != list(range(len(inputs))):
             raise ValueError("Missing or repeated embedding")

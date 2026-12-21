@@ -1,13 +1,20 @@
 """Opt-in, durable Cloud.ru spending cap for development runs. No payloads or credentials."""
 
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from decimal import Decimal
 from pathlib import Path
 from typing import Final
 
-# Integer nanoroubles per token, including VAT, catalogue checked 2026-12-20.
+# Integer nanoroubles per token, including VAT.
+PRICE_DATE: Final = "2026-12-21"
 RATES: Final = {"prompt": 15860, "completion": 61000, "embedding": 854}
+TARIFFS: Final = (RATES["prompt"] / 1000, RATES["completion"] / 1000, RATES["embedding"] / 1000)
 LIMIT: Final = 80_000_000_000
+NANO: Final = 1_000_000_000
+_cap: ContextVar[int] = ContextVar("experiment_cap", default=LIMIT)
 MAX_OUTPUT: Final = 2048
 GPT: Final = "openai/gpt-oss-120b"
 QWEN: Final = "Qwen/Qwen3-Embedding-0.6B"
@@ -15,6 +22,33 @@ QWEN: Final = "Qwen/Qwen3-Embedding-0.6B"
 
 class BudgetError(RuntimeError):
     """Refuse the request before network I/O if the reservation is unsafe."""
+
+
+def _held(db: sqlite3.Connection) -> int:
+    return int(
+        db.execute("SELECT coalesce(sum(coalesce(actual,reserved)),0) FROM charges").fetchone()[0]
+    )
+
+
+def held(path: Path) -> int:
+    if not path.exists():
+        return 0
+    with closing(sqlite3.connect(path)) as db:
+        return _held(db)
+
+
+@contextmanager
+def allowance(path: Path, rubles: float) -> Iterator[None]:
+    """Apply a smaller per-launch cap to child tasks and asyncio.to_thread calls."""
+    amount = int(Decimal(str(rubles)) * NANO)
+    cap = held(path) + amount
+    if amount <= 0 or cap > min(LIMIT, _cap.get()):
+        raise BudgetError("Запрошенный лимит недоступен")
+    token = _cap.set(cap)
+    try:
+        yield
+    finally:
+        _cap.reset(token)
 
 
 def reserve(path: Path, model: str, inputs: int = 1) -> int:
@@ -30,10 +64,7 @@ def reserve(path: Path, model: str, inputs: int = 1) -> int:
             reserved INTEGER NOT NULL, actual INTEGER, prompt INTEGER, completion INTEGER,
             elapsed_ms INTEGER)""")
         db.execute("BEGIN IMMEDIATE")
-        held = db.execute(
-            "SELECT coalesce(sum(coalesce(actual,reserved)),0) FROM charges"
-        ).fetchone()
-        if held[0] + ceiling > LIMIT:
+        if _held(db) + ceiling > min(_cap.get(), LIMIT):
             raise BudgetError("Недостаточно бюджета для следующего запроса")
         row = db.execute("INSERT INTO charges(model,reserved) VALUES(?,?)", (model, ceiling))
         assert row.lastrowid is not None

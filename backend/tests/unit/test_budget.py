@@ -39,3 +39,20 @@ def test_embedding_invoice_and_unpriced_request(tmp_path):
     budget.settle(path, ticket, 10_000, 0, 42)
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT actual, elapsed_ms FROM charges").fetchone() == (8540000, 42)
+
+
+async def test_nested_experiment_limit_charges_usage_and_holds(tmp_path):
+    import asyncio
+
+    path = tmp_path / "ledger"
+    assert budget.held(path) == 0
+    with budget.allowance(path, 3.00):
+        ticket = await asyncio.to_thread(budget.reserve, path, budget.GPT)
+        with pytest.raises(budget.BudgetError):
+            await asyncio.to_thread(budget.reserve, path, budget.GPT)
+        budget.settle(path, ticket, 1000, 1, 1)
+        assert budget.held(path) == 1000 * budget.RATES["prompt"] + budget.RATES["completion"]
+        budget.reserve(path, budget.GPT)
+        with pytest.raises(budget.BudgetError), budget.allowance(path, 80):
+            pytest.fail("Nested allowance must not expand limit")
+    assert budget.reserve(path, budget.GPT) > 0
