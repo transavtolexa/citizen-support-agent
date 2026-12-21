@@ -155,3 +155,35 @@ def test_container_without_git_uses_image_revision(tmp_path, monkeypatch):
     spec = protocol.manifest(path)
     assert spec["git"] == "a" * 40
     assert spec["max_attempts"] == 1 and spec["max_output_tokens"] == 2048
+
+
+async def test_ablation_and_controls_are_fenced(tmp_path, monkeypatch):
+    from citizen_support.integrations import budget
+
+    run = tmp_path / "test"
+    monkeypatch.setattr(settings, "llm_api_key", SecretStr("fake"))
+    monkeypatch.setattr(settings, "embedding_api_key", SecretStr("fake"))
+    monkeypatch.setattr(settings, "cloud_ledger_file", tmp_path / "ledger")
+    mock = AsyncMock(return_value=("rev", []))
+    monkeypatch.setattr(protocol, "snapshot", mock)
+    with pytest.raises(ValueError, match="development data"):
+        await protocol.prepare(run, "control", budget.TARIFFS, variant="lexical")
+    mock.assert_not_awaited()
+    c = dataset("dev")[0]
+    monkeypatch.setattr(protocol, "dataset", lambda _: [c])
+    await protocol.prepare(run, "dev", budget.TARIFFS, variant="lexical")
+    with pytest.raises(ValueError, match="only apply"):
+        await protocol.automatic(run, "chat")
+    attempt = AsyncMock(return_value=Result(id=c.id, turns=[], error="CloudError"))
+    monkeypatch.setattr(protocol, "run_case", attempt)
+    with pytest.raises(ValueError, match="reservation"):
+        await protocol.automatic(run, "agent")
+    assert attempt.await_args.kwargs["variant"] == "lexical"
+    assert (run / "agent.partial").exists() and not (run / "agent.jsonl").exists()
+    spec = protocol.manifest(run) | {"variant": "full", "split": "control"}
+    with pytest.raises(FileNotFoundError):
+        protocol.check_configuration(run, spec)
+    monkeypatch.setattr(protocol, "validate_audit", lambda split, path: None)
+    protocol.write(run / "manual.jsonl", [Result(id=c.id, turns=[], error="missing")])
+    with pytest.raises(ValueError, match="manual arm"):
+        protocol.check_configuration(run, spec)

@@ -5,10 +5,18 @@ import asyncio
 import json
 from pathlib import Path
 
+from citizen_support.core.config import settings
 from citizen_support.database.db import engine
 from citizen_support.integrations import cloud
 from evaluation.dataset import Audit, dataset, inspect_splits, validate_audit
-from evaluation.experiments.protocol import automatic, directory, import_human, prepare, save
+from evaluation.experiments.protocol import (
+    automatic,
+    directory,
+    import_human,
+    manifest,
+    prepare,
+    save,
+)
 from evaluation.experiments.review import blind, report
 
 
@@ -25,6 +33,9 @@ def parse_args() -> argparse.Namespace:
         command = sub.add_parser(name)
         command.add_argument("run", help="Уникальное имя прогона")
         if name == "prepare":
+            command.add_argument(
+                "--variant", choices=["full", "lexical", "no_guides"], default="full"
+            )
             command.add_argument("--split", choices=["dev", "control"], default="dev")
             command.add_argument(
                 "--rates",
@@ -35,6 +46,7 @@ def parse_args() -> argparse.Namespace:
             )
         elif name == "auto":
             command.add_argument("mode", choices=["agent", "chat"])
+            command.add_argument("--confirm-control", action="store_true")
         elif name == "blind":
             command.add_argument(
                 "--modes",
@@ -59,8 +71,12 @@ async def main() -> None:
     path = directory(args.run)
     try:
         if action == "prepare":
-            await prepare(path, args.split, args.rates)
+            await prepare(path, args.split, args.rates, variant=args.variant)
         elif action == "auto":
+            if not settings.cloud_ledger_file:
+                raise ValueError("Set CLOUD_LEDGER_FILE for paid experiments")
+            if manifest(path)["split"] == "control" and not args.confirm_control:
+                raise ValueError("Control requires separate approval and --confirm-control")
             await automatic(path, args.mode)
         elif action == "blind":
             blind(path, list(dict.fromkeys(args.modes)))

@@ -8,7 +8,7 @@ import os
 import re
 import secrets
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,12 +17,12 @@ from sqlalchemy import text
 
 from citizen_support.core.config import settings
 from citizen_support.database.db import engine
-from citizen_support.integrations import cloud
+from citizen_support.integrations import budget, cloud
 from evaluation.baselines import manual
 from evaluation.baselines.chat import GUIDE
-from evaluation.dataset import ROOT, Split, dataset, digest
-from evaluation.experiments.automatic import System, Tariffs, run_case
-from evaluation.schema import Case, Record
+from evaluation.dataset import ROOT, Split, dataset, digest, read_rows, validate_audit
+from evaluation.experiments.automatic import System, Tariffs, Variant, run_case
+from evaluation.schema import Case, Record, Result
 
 
 def directory(name: str) -> Path:
@@ -96,12 +96,16 @@ async def snapshot() -> tuple[str, list[dict[str, Any]]]:
     return revision, result
 
 
-async def prepare(path: Path, split: Split, prices: Tariffs | None) -> None:
+async def prepare(
+    path: Path, split: Split, prices: Tariffs | None, *, variant: Variant = "full"
+) -> None:
+    if variant != "full" and split != "dev":
+        raise ValueError("Ablations require development data")
     if prices and any(p < 0 or not math.isfinite(p) for p in prices):
         raise ValueError("Provide three non-negative rates per million tokens")
     cases = dataset(split)
     revision, corpus = await snapshot()
-    await asyncio.to_thread(_package, path, split, cases, revision, corpus, prices)
+    await asyncio.to_thread(_package, path, split, cases, revision, corpus, prices, variant)
 
 
 def _package(
@@ -111,6 +115,7 @@ def _package(
     revision: str,
     corpus: list[dict[str, Any]],
     prices: Tariffs | None,
+    variant: Variant = "full",
 ) -> None:
     path.mkdir(parents=True, exist_ok=False)
     packets = path / "manual"
@@ -137,6 +142,7 @@ def _package(
         {
             "created": datetime.now(UTC).isoformat(),
             "split": split,
+            "variant": variant,
             "dataset": digest(ROOT / f"{split}.jsonl"),
             "source": fingerprint(),
             "git": commit if re.fullmatch(r"[a-f0-9]{7,64}", commit) else None,
@@ -154,8 +160,7 @@ def _package(
     )
 
 
-async def automatic(path: Path, mode: System) -> None:
-    spec = manifest(path)
+def check_configuration(path: Path, spec: dict[str, Any]) -> None:
     if settings.demo or spec["demo"]:
         raise ValueError("Automatic experiments require real keys and an indexed Cloud.ru corpus")
     if (
@@ -163,8 +168,41 @@ async def automatic(path: Path, mode: System) -> None:
         or spec["llm"] != settings.llm_model
         or spec["embedding"] != cloud.embedding_space()
         or spec["cloud_timeout"] != settings.cloud_timeout
+        or spec["step_limit"] != settings.job_timeout
+        or spec["max_attempts"] != (1 if settings.cloud_ledger_file else 3)
+        or spec["max_output_tokens"] != (budget.MAX_OUTPUT if settings.cloud_ledger_file else 4096)
     ):
         raise ValueError("Code or model configuration changed")
+    if settings.cloud_ledger_file and (
+        spec["prices"] != list(budget.TARIFFS)
+        or settings.llm_model != budget.GPT
+        or settings.embedding_model != budget.QWEN
+    ):
+        raise ValueError("Rates or models differ from the ledger")
+    if (path / "key.json").exists():
+        raise ValueError("Experiment already blinded")
+    if spec["split"] == "control":
+        if spec.get("variant") != "full" or not settings.cloud_ledger_file:
+            raise ValueError("Control requires a frozen full system and an explicit budget")
+        validate_audit("control", path / "audit.jsonl")
+        rows = read_rows(path / "manual.jsonl", Result)
+        ids = {c.id for c in dataset("control")}
+        if (
+            len(rows) != len(ids)
+            or {r.id for r in rows} != ids
+            or any(r.error == "missing" or not r.turns for r in rows)
+        ):
+            raise ValueError("Complete the manual arm before control")
+
+
+async def automatic(
+    path: Path, mode: System, *, publish: Callable[[Path, Path], None] | None = None
+) -> None:
+    spec = manifest(path)
+    check_configuration(path, spec)
+    variant = spec.get("variant", "full")
+    if variant != "full" and mode != "agent":
+        raise ValueError("Ablations only apply to the agent")
     revision, _ = await snapshot()
     if revision != spec["knowledge"]:
         raise ValueError("Active knowledge revision changed")
@@ -174,13 +212,18 @@ async def automatic(path: Path, mode: System) -> None:
     pending = path / f"{mode}.partial"
     with pending.open("x") as output:
         for case in dataset(spec["split"]):
-            result = await run_case(case, mode, spec["step_limit"], spec["prices"])
+            result = await run_case(case, mode, spec["step_limit"], spec["prices"], variant=variant)
             output.write(result.model_dump_json() + "\n")
             output.flush()
+            if settings.cloud_ledger_file and result.cost_rub is None:
+                raise ValueError("Missing usage or refused reservation. Run left incomplete")
     revision, _ = await snapshot()
     if revision != spec["knowledge"]:
         raise ValueError("Knowledge base changed during a run. Discard this run.")
-    pending.rename(target)
+    if publish is None:
+        pending.rename(target)
+    else:
+        publish(pending, target)
 
 
 def import_human(path: Path, input_file: Path, *, preview: bool) -> list[dict[str, str]]:

@@ -13,6 +13,7 @@ from evaluation.experiments.dialogue import clean, next_reply
 from evaluation.schema import Answer, Case, Prediction, Result, Turn
 
 type System = Literal["agent", "chat"]
+type Variant = Literal["full", "lexical", "no_guides"]
 type Tariffs = tuple[float, float, float]
 
 
@@ -46,7 +47,14 @@ def cost(usage: cloud.Usage, prices: Tariffs | None) -> float | None:
     return sum(price * quantity for price, quantity in zip(prices, units, strict=True)) / 1_000_000
 
 
-async def run_case(case: Case, mode: System, step_limit: float, prices: Tariffs | None) -> Result:
+async def run_case(
+    case: Case,
+    mode: System,
+    step_limit: float,
+    prices: Tariffs | None,
+    *,
+    variant: Variant = "full",
+) -> Result:
     turns: list[Turn] = []
     history: list[str] = []
     prior: list[Task] = []
@@ -65,8 +73,18 @@ async def run_case(case: Case, mode: System, step_limit: float, prices: Tariffs 
                 async with asyncio.timeout(step_limit):
                     if mode == "chat":
                         tasks = [clean(t) for t in await chat.complete(message, turns)]
-                    else:
+                    elif variant == "full":
                         prior = await respond(message, prior, history, progress=record_handoff)
+                        tasks = [original(t) for t in prior]
+                    else:
+                        prior = await respond(
+                            message,
+                            prior,
+                            history,
+                            progress=record_handoff,
+                            search_mode="lexical" if variant == "lexical" else "hybrid",
+                            use_guides=variant != "no_guides",
+                        )
                         tasks = [original(t) for t in prior]
                     if not tasks:
                         raise ValueError("No answer")
