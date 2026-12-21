@@ -80,11 +80,15 @@ def describe(db: sqlite3.Connection, path: Path) -> Data:
         ready.append("blind")
     if (path / "report.json").is_file():
         ready.append("report")
+    files = sorted(file for file in store.EXPORTS if (path / file).is_file())
+    if counts["invalid"]:
+        files.append("unresolved.jsonl")
     return dict(
         name=path.name,
         split=spec["split"],
         spec=spec,
         ready=ready,
+        files=files,
         total=db.execute("SELECT total FROM runs WHERE name=?", (path.name,)).fetchone()[0],
         participants=[dict(dict(row), revoked=bool(row["revoked"])) for row in rows],
         disputed=counts["disputed"],
@@ -104,18 +108,9 @@ def runs() -> list[Data]:
 @router.post("")
 async def create(body: NewRun) -> Data:
     path = name_path(body.name)
-    prices = budget.RATES
     with TemporaryDirectory(dir=store.ROOT) as folder:
         temp = Path(folder) / "build"
-        await protocol.prepare(
-            temp,
-            body.split,
-            (
-                prices["prompt"] / 1000,
-                prices["completion"] / 1000,
-                prices["embedding"] / 1000,
-            ),
-        )
+        await protocol.prepare(temp, body.split, budget.TARIFFS)
         with connection(write=True) as db:
             if path.exists():
                 raise HTTPException(409, "Это имя эксперимента уже занято")

@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
-from . import participant, runs, store
+from . import exchange, participant, runs, store
 
 
 @asynccontextmanager
@@ -88,4 +88,5 @@ def logout(request: Request, response: Response) -> dict[str, bool]:
 
 api.include_router(runs.router)
 api.include_router(participant.router)
+api.include_router(exchange.router)
 app.include_router(api)

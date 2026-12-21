@@ -23,6 +23,28 @@ type Data = dict[str, Any]
 ROOT = Path(os.getenv("RESEARCH_DIR", "var/research"))
 PREFIX = "/api/research"
 COOKIE = "research_session"
+EXPORTS = {
+    "run.json",
+    "audit.jsonl",
+    "submissions.jsonl",
+    "manual.jsonl",
+    "timing.jsonl",
+    "chat.jsonl",
+    "agent.jsonl",
+    "ratings.jsonl",
+    "checks.jsonl",
+    "report.json",
+    "report.csv",
+    "report.svg",
+}
+_SEALED = EXPORTS | {
+    "manual/corpus.jsonl",
+    "manual/questions.jsonl",
+    "key.json",
+    "review/items.jsonl",
+    "review/schema.json",
+    "review/corpus.jsonl",
+}
 
 
 @dataclass(frozen=True)
@@ -157,8 +179,14 @@ def name_path(run: str) -> Path:
 def verify(db: sqlite3.Connection, path: Path) -> Data:
     if not db.execute("SELECT 1 FROM runs WHERE name=?", (path.name,)).fetchone():
         raise HTTPException(404, "Эксперимент не найден")
-    for row in db.execute("SELECT file,sha FROM files WHERE run=?", (path.name,)):
-        if not (path / row["file"]).is_file() or digest(path / row["file"]) != row["sha"]:
+    signed = dict(db.execute("SELECT file,sha FROM files WHERE run=?", (path.name,)))
+    # Refuse an orphaned publication after an interrupted commit, including an audit
+    # that would otherwise open the holdout merely by being copied into the folder.
+    for file in _SEALED - signed.keys():
+        if (path / file).exists():
+            raise HTTPException(409, "Найдены незарегистрированные файлы эксперимента")
+    for file, sha in signed.items():
+        if not (path / file).is_file() or digest(path / file) != sha:
             raise HTTPException(409, "Нарушена целостность файлов эксперимента")
     return protocol.manifest(path)
 

@@ -242,3 +242,220 @@ def test_research_audit_separate_controls(coordinator: TestClient) -> None:
     assert auditor.post("submit", json=verdict).status_code == 422
     assert auditor.post("submit", json={**verdict, "notes": "Неполный источник"}).is_success
     assert coordinator.get("runs").json()[0]["invalid_audits"] == 1
+    _approved(auditor)
+    assert coordinator.post("runs/holdout/seal", json={"role": "audit"}).status_code == 422
+    assert user.get("work").status_code == 409
+    assert coordinator.get("runs/holdout/export/audit.jsonl").status_code == 404
+    assert "Неполный источник" in coordinator.get("runs/holdout/export/unresolved.jsonl").text
+
+
+def _approved(auditor: TestClient) -> None:
+    item = auditor.post("next").json()["current"]
+    assert auditor.post(
+        "submit",
+        json=dict(
+            id=item["id"], classification=True, decisions=True, evidence=True, clarification=True
+        ),
+    ).is_success
+
+
+def test_research_control_requires_a_sealed_audit(coordinator: TestClient) -> None:
+    assert coordinator.post("runs", json={"name": "holdout", "split": "control"}).is_success
+    auditor = start_role(coordinator, "audit", "A", "holdout")
+    user = invite(coordinator, "manual", "M", "holdout")
+    for _ in range(2):
+        _approved(auditor)
+    assert coordinator.post("runs/holdout/assign", json={"role": "manual"}).status_code == 409
+    assert user.get("work").status_code == 409
+    assert coordinator.post("runs/holdout/seal", json={"role": "audit"}).json()["ready"] == [
+        "audit"
+    ]
+    assert coordinator.post("runs/holdout/assign", json={"role": "manual"}).is_success
+    assert user.post("next").json()["current"]["user"].startswith("Вопрос")
+    assert coordinator.post("runs/holdout/blind", json={"modes": ["manual"]}).status_code == 409
+    file = "runs/holdout/export/audit.jsonl"
+    assert coordinator.get(file).is_success
+    assert user.get(file).status_code == 403
+    assert auditor.get(file).status_code == 403
+    assert user.post("runs/holdout/assign", json={"role": "audit"}).status_code == 403
+    with store.connection(write=True) as db:
+        db.execute("DELETE FROM files WHERE file='audit.jsonl'")
+    assert user.get("work").status_code == 409
+
+
+def _complete_manual(coordinator: TestClient) -> TestClient:
+    user = start_role(coordinator, "manual", "M1")
+    url = "runs/sample/seal"
+    assert coordinator.post(url, json={"role": "manual"}).status_code == 409
+    for _ in range(2):
+        item = user.post("next").json()["current"]
+        assert user.post("submit", json=human_answer(item["id"])).is_success
+    assert user.get("work").json() == {"total": 2, "done": 2, "current": None}
+    assert coordinator.post(url, json={"role": "manual"}).json()["ready"] == ["manual"]
+    assert coordinator.post(url, json={"role": "manual"}).status_code == 409
+    return user
+
+
+def _verdict(ticket: str) -> dict:
+    match = dict(
+        goal=1,
+        task_id=1,
+        correct=True,
+        complete=True,
+        handoff=True,
+        classification=True,
+        supported=True,
+        understandable=True,
+    )
+    return dict(
+        id=ticket,
+        matches=[match],
+        useful_turn=1,
+        solved=True,
+        specialist_seconds=None,
+        disputed=False,
+    )
+
+
+def test_research_blind_dispute_and_final_exports(coordinator: TestClient) -> None:
+    worker = _complete_manual(coordinator)
+    export = "runs/sample/export/"
+    for file in ("submissions.jsonl", "timing.jsonl", "manual.jsonl"):
+        assert worker.get(export + file).status_code == 403
+        assert coordinator.get(export + file).is_success
+    assert "retrieved" not in coordinator.get(export + "submissions.jsonl").text
+    modes = {"modes": ["manual"]}
+    assert coordinator.post("runs/sample/blind", json=modes).is_success
+    assert coordinator.post("runs/sample/blind", json=modes).status_code == 409
+    assert coordinator.get(export + "key.json").status_code == 404
+    assert coordinator.get(export + "review/items.jsonl").status_code == 404
+    assert (
+        coordinator.post(
+            "runs/sample/participants", json={"name": "m1", "role": "review"}
+        ).status_code
+        == 409
+    )
+    reviewer = start_role(coordinator, "review", "R1")
+    item = reviewer.post("next").json()["current"]
+    assert item["reference"]["tasks"][0]["facts"] == GOAL.facts
+    assert all(
+        key not in str(item)
+        for key in ("seconds", "usage", "manual", "blind_id", "retrieved", "mode", "M1")
+    )
+    verdict = _verdict(item["id"])
+    assert reviewer.post("submit", json={**verdict, "useful_turn": 2}).status_code == 422
+    assert reviewer.post("submit", json={**verdict, "disputed": True}).status_code == 422
+    dispute = {**verdict, "disputed": True, "notes": "Нужна вторая оценка"}
+    assert reviewer.post("submit", json=dispute).is_success
+    assert coordinator.post("runs/sample/assign", json={"role": "review"}).status_code == 409
+    second = reviewer.post("next").json()["current"]
+    assert reviewer.post("submit", json=_verdict(second["id"])).is_success
+    assert coordinator.get("runs").json()[0]["disputed"] == 1
+    assert coordinator.post("runs/sample/seal", json={"role": "review"}).status_code == 409
+    judge = start_role(coordinator, "review", "R2")
+    disputed = judge.post("next").json()["current"]
+    assert disputed["dispute"] and disputed["turns"] == item["turns"]
+    assert "Нужна вторая оценка" not in str(disputed)
+    assert judge.post("submit", json={**dispute, "id": disputed["id"]}).status_code == 422
+    decision = _verdict(disputed["id"])
+    decision["matches"][0]["complete"] = False
+    assert judge.post("submit", json=decision).is_success
+    assert coordinator.post("runs/sample/seal", json={"role": "review"}).is_success
+    assert reviewer.get(export + "report.json").status_code == 403
+    report = coordinator.get(export + "report.json").json()["metrics"]["manual"]
+    assert report["all"]["accuracy"]["value"] == 1
+    assert report["all"]["correct_automation"]["value"] == 0
+    assert report["all"]["answer_accuracy"]["value"] == 0.5
+    assert report["groups"]["reference"]["answer_completeness"]["value"] == 0.5
+    assert "answer_completeness" in coordinator.get(export + "report.csv").text
+    assert "50,0 %" in coordinator.get(export + "report.svg").text
+    assert "Нужна вторая оценка" in coordinator.get(export + "checks.jsonl").text
+    assert len(coordinator.get(export + "ratings.jsonl").text.splitlines()) == 2
+    (store.name_path("sample") / "report.csv").write_text("edited")
+    assert coordinator.get(export + "report.json").status_code == 409
+
+
+def test_research_import_is_validated_atomic_and_immutable(coordinator: TestClient) -> None:
+    import json
+
+    _complete_manual(coordinator)
+    file = "submissions.jsonl"
+    rows = coordinator.get("runs/sample/export/" + file).text.splitlines()
+    assert coordinator.post("runs", json={"name": "another", "split": "dev"}).is_success
+    url = "runs/another/import"
+    for content in ("invalid", rows[0], rows[0] + "\n" + rows[0]):
+        response = coordinator.post(url, json={"file": file, "content": content})
+        assert response.status_code == 422
+        assert not (store.name_path("another") / file).exists()
+    assert coordinator.post(url, json={"file": file, "content": "\n".join(rows)}).is_success
+    assert coordinator.post(url, json={"file": file, "content": "\n".join(rows)}).status_code == 409
+    assert coordinator.post("runs/another/blind", json={"modes": ["manual"]}).is_success
+    packets = store.jsonl(store.name_path("another") / "review/items.jsonl")
+    reviews = [
+        dict(blind_id=row["blind_id"], matches=[], solved=False, useful_turn=None)
+        for row in packets
+    ]
+    for count, status in ((1, 422), (2, 200), (2, 409)):
+        data = "\n".join(json.dumps(r) for r in reviews[:count])
+        assert (
+            coordinator.post(url, json={"file": "ratings.jsonl", "content": data}).status_code
+            == status
+        )
+    metrics = coordinator.get("runs/another/export/report.json").json()["metrics"]
+    assert metrics["manual"]["all"]["answer_accuracy"]["value"] == 0
+
+
+def test_research_registered_three_mode_trial_and_replay(coordinator: TestClient) -> None:
+    _complete_manual(coordinator)
+    path = store.name_path("sample")
+    with store.connection(write=True) as db:
+        # Same fixture dialogue, different metadata. Neither reaches blinded judgments.
+        rows = store.jsonl(path / "manual.jsonl")
+        for mode in ("agent", "chat"):
+            for row in rows:
+                row["turns"][0]["tasks"][0]["retrieved"] = ["letter"]
+                row["turns"][0]["operator_seconds"] = None
+                row["usage"] = {"tokens": 7}
+            protocol.write(path / f"{mode}.jsonl", rows)
+            store.register(db, path, f"{mode}.jsonl")
+    modes = {"modes": ["manual", "chat", "agent"]}
+    assert coordinator.post("runs/sample/blind", json=modes).is_success
+    assert coordinator.post("runs/sample/blind", json=modes).status_code == 409
+    judge = start_role(coordinator, "review", "R1")
+    turns = {}
+    for _ in range(6):
+        item = judge.post("next").json()["current"]
+        case = item["reference"]["id"]
+        assert turns.setdefault(case, item["turns"]) == item["turns"]
+        assert judge.post("submit", json=_verdict(item["id"])).is_success
+    final = coordinator.post("runs/sample/seal", json={"role": "review"}).json()
+    assert {"report.csv", "report.json", "report.svg", "ratings.jsonl"} <= set(final["files"])
+    report = coordinator.get("runs/sample/export/report.json").json()["metrics"]
+    assert report.keys() == {"manual", "chat", "agent"}
+    assert report["agent"]["all"]["correct_automation"]["value"] == 1
+    assert report["manual"]["all"]["correct_automation"]["value"] == 0
+
+
+def test_research_external_audit_is_bound_to_the_dataset(coordinator: TestClient) -> None:
+    import json
+
+    assert coordinator.post("runs", json={"name": "holdout", "split": "control"}).is_success
+    audit = [
+        dict(
+            id=f"c-{i}",
+            task_count=1,
+            reviewer="Verifier",
+            classification=True,
+            decisions=True,
+            evidence=True,
+            clarification=True,
+        )
+        for i in range(2)
+    ]
+    dataset_hash = coordinator.get("runs").json()[0]["spec"]["dataset"]
+    for checksum, status in (("bad", 422), (dataset_hash, 200), (dataset_hash, 409)):
+        data = "\n".join(json.dumps(dict(row, dataset_sha256=checksum)) for row in audit)
+        payload = {"file": "audit.jsonl", "content": data}
+        assert coordinator.post("runs/holdout/import", json=payload).status_code == status
+    user = start_role(coordinator, "manual", "M", "holdout")
+    assert user.get("materials").is_success

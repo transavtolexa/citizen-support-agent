@@ -89,8 +89,12 @@ def materials(user: Participant) -> Data:
         path, _ = _validated(db, user)
         return {
             "documents": jsonl(path / "manual" / "corpus.jsonl"),
-            "guide": GUIDE.split("\n{", 1)[0].replace(
-                "до двух раундов на задачу", "до двух раундов на обращение"
+            "guide": (
+                GUIDE.split("\n{", 1)[0]
+                .replace("до двух раундов на задачу", "до двух раундов на обращение")
+                .replace("номер task_id", "номер")
+                .replace("исходный task_id", "исходный номер задачи")
+                .replace("передачи либо null", "передачи при её наличии")
             ),
             "routes": {
                 key: dict(subcategories=list(labels), recipient=ROUTES[key])
@@ -186,6 +190,8 @@ def _open(db: sqlite3.Connection, row: sqlite3.Row, now: float) -> None:
     """,
         (secrets.token_urlsafe(24), now, now, row["run"], row["role"], row["item"]),
     )
+    if row["turns"] != "[]":
+        _event(db, row, "clarification_received", now, 0)
     _event(db, row, "open", now, 0)
 
 
