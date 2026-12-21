@@ -34,7 +34,7 @@ def original(task: Task) -> Prediction:
             decision=task.decision,
             escalation_reason=task.escalation_reason,
             reply=task.reply,
-            sources=sources,
+            sources=list(dict.fromkeys(sources)),
         ),
         task.retrieved,
     )

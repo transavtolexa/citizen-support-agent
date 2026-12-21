@@ -90,3 +90,33 @@ async def test_card_and_handoff_do_not_require_provider(monkeypatch):
     [personal] = await workflow.respond("Проверьте мой платёж, он не поступил", [], [])
     assert personal.requires_human and lookup.await_count == 1
     assert lookup.await_args.kwargs["curated_only"] and "платёж" not in lookup.await_args.args[0]
+
+
+@pytest.mark.parametrize("sensitive", [True, False])
+async def test_residency_detail_cannot_switch_registration_to_income(monkeypatch, sensitive):
+    from citizen_support.agent.policy import Plan
+
+    message = "Куда подойти, чтобы встать на учёт при отсутствии места жительства?"
+    [wrong] = local_plan("Как платят НДФЛ?", [])
+    wrong.action = "individual" if sensitive else "search"
+    monkeypatch.setattr(cloud, "generate", AsyncMock(return_value=Plan(intents=[wrong])))
+    [result] = await analyze(message, [], [], False)
+    if sensitive:
+        assert result.action == "individual"
+    else:
+        assert result.subcategory == "REGISTRATION" and result.category == "INN"
+
+
+def test_one_link_for_multiple_paragraphs_preserves_both_in_the_draft():
+    from evaluation.experiments.automatic import original
+
+    task = make_task(local_plan("Как войти в кабинет?", [])[0], 1)
+    task.decision = "ANSWER"
+    task.reply = "Пример ответа"
+    task.draft.sources = [
+        workflow.SUPPORT,
+        workflow.SUPPORT.model_copy(update={"source_id": "different"}),
+    ]
+    assert workflow.compose([task])[1] == [workflow.SUPPORT]
+    assert original(task).sources == [workflow.SUPPORT.url]
+    assert len(task.draft.sources) == 2

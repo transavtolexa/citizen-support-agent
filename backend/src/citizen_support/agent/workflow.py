@@ -220,16 +220,16 @@ async def respond(
 
 def compose(tasks: list[Task]) -> tuple[str, list[Source], list[str]]:
     parts = []
-    sources = {}
+    sources: dict[str, Source] = {}
     choices = []
     for task in tasks:
         if not task.reply:
             continue
         if task.decision == "ANSWER":
             for ref in task.draft.sources:
-                sources[ref.source_id] = ref
+                sources.setdefault(ref.url, ref)
         if task.priority == "URGENT":
-            sources[SUPPORT.source_id] = SUPPORT
+            sources.setdefault(SUPPORT.url, SUPPORT)
         if task.reply not in parts:
             parts.append(task.reply)
         choices.extend(task.choices)

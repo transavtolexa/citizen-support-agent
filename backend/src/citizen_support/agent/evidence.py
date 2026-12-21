@@ -53,6 +53,8 @@ _INSTRUCTION = """Напиши краткий ответ гражданину н
 Не меняй ограничения «до», «включительно», «не менее», «могут». Сохраняй точную формулировку границы.
 Не превращай разрешение в обязанность. Для необязательного приложения напиши «можно приложить»
 отдельно от способа подачи. Сохрани условия получения доступа и альтернативные документы.
+Если абзац описывает вариант действия («при направлении», «в случае»), опиши этот вариант
+как возможность, без слов «нужно», «следует» и без утверждений о единственном способе.
 Условия разных объектов из одного перечня нельзя смешивать. Не повторяй вывод вторым тезисом.
 Не заменяй общий критерий на частное правило по итогам года. Не додумывай даты начала и окончания.
 Не добавляй примеры, лишние категории получателей и оговорки о других случаях.
@@ -366,7 +368,7 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
     ):
         response = await generate(
             _INSTRUCTION + _batch_rules(list(groups)),
-            json.dumps(evidence, ensure_ascii=False),
+            json.dumps(evidence, ensure_ascii=False, separators=(",", ":")),
             Proposals,
         )
     proposed = {a.task_id: a for a in response.answers}
@@ -384,7 +386,16 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
         question = str(item["question"])
         if _CRITERION.search(question) and not _PROCEDURE.search(question):
             # Drop unsolicited filing instructions before the independent completeness check.
-            proposal.claims = [c for c in proposal.claims if not _STEP.match(c.text.strip())]
+            proposal.claims = [
+                c
+                for c in proposal.claims
+                if not _STEP.match(c.text.strip())
+                and not (
+                    re.match(r"^Если (?:справк|документ|сведени)", c.text.strip(), re.I)
+                    and re.search(r"запросите|представлять|предоставлять", c.text, re.I)
+                    and not re.search(r"справк|сведени", question, re.I)
+                )
+            ]
         # Resolve only the cited passage of this task. A literal quote still has to match.
         for claim in proposal.claims:
             if claim.source_id in groups[task_id]:
@@ -465,7 +476,7 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
                     + _batch_rules(list(repairs))
                     + " Исправь ошибку из problem. В quote укажи ключ существующего абзаца. "
                     "Сформулируй минимум необходимых тезисов, исключи вводные фразы с датами.",
-                    json.dumps(list(repairs.values()), ensure_ascii=False),
+                    json.dumps(list(repairs.values()), ensure_ascii=False, separators=(",", ":")),
                     Proposals,
                 )
         except CloudError:
@@ -483,7 +494,7 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
         ):
             checked = await generate(
                 _VERIFICATION + _batch_rules(check_ids),
-                json.dumps(checks, ensure_ascii=False),
+                json.dumps(checks, ensure_ascii=False, separators=(",", ":")),
                 Verdicts,
             )
         decisions = {v.task_id: v for v in checked.answers}

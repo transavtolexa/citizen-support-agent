@@ -416,6 +416,11 @@ async def test_adjacent_conditions_stay_together_without_unasked_filing_steps(mo
                 "claims": [
                     {"text": first, "source_id": "1", "quote": "p1"},
                     {"text": step, "source_id": "1", "quote": "p2"},
+                    {
+                        "text": "Если справка нужна, запросите её у организации.",
+                        "source_id": "1",
+                        "quote": "p2",
+                    },
                 ]
             }
         else:

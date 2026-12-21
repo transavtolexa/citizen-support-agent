@@ -460,6 +460,20 @@ def _reconcile(
             return fallback
         return item
     if fallback:
+        # A place of residence is also a registration requirement. It must not
+        # change an explicit registration request into a tax residency question.
+        if (
+            fallback.subcategory == "REGISTRATION"
+            and fallback.action == "search"
+            and item.category != fallback.category
+            and re.search(
+                r"(?:постановк\w*|встать|поставить) на (?:налоговый )?уч[её]т",
+                fallback.summary,
+                re.I,
+            )
+            and not re.search(r"резидент|ставк|ндфл|доход", fallback.summary, re.I)
+        ):
+            return fallback
         if _procedure(fallback) and (
             item.action == "clarify"
             or item.continues is not None
@@ -584,7 +598,7 @@ async def analyze(text: str, previous: list[Task], history: list[str], demo: boo
     }
     response = await generate(
         _PROMPT + json.dumps({k: list(v) for k, v in DOCUMENTS.items()}),
-        json.dumps(context, ensure_ascii=False),
+        json.dumps(context, ensure_ascii=False, separators=(",", ":")),
         Plan,
     )
     if not 1 <= len(response.intents) <= 8:
