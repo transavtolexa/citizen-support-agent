@@ -48,7 +48,7 @@ P = Prediction(
     sources=["https://service.nalog.ru/inn.do"],
     retrieved=["forms", "inn"],
 )
-M = Match(goal=1, task_id=9, correct=True, supported=True, understandable=True)
+M = Match(goal=1, task_id=9, correct=True, complete=True, supported=True, understandable=True)
 R = Review(blind_id="opaque", matches=[M], solved=True, useful_turn=1)
 
 
@@ -100,7 +100,8 @@ def test_manual_and_unsupported_answers() -> None:
 def test_review_completeness_is_explicit_and_includes_missing_answers() -> None:
     missing = SINGLE.model_copy(update={"id": "missing"})
     rows = {"a": outcome(SINGLE, P)}
-    assert score([SINGLE], rows, {"a": R}, "agent")["answer_completeness"] is None
+    legacy = R.model_copy(update={"matches": [M.model_copy(update={"complete": None})]})
+    assert score([SINGLE], rows, {"a": legacy}, "agent")["answer_completeness"] is None
     for complete in (True, False):
         review = R.model_copy(update={"matches": [M.model_copy(update={"complete": complete})]})
         report = score([SINGLE, missing], rows, {"a": review}, "agent")
