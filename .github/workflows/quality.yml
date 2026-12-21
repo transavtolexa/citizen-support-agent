@@ -25,10 +25,10 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements-dev.txt
-      - run: ruff check backend evaluation && ruff format --check backend evaluation
-      - run: mypy backend/src evaluation
+      - run: ruff check backend evaluation tests/load && ruff format --check backend evaluation tests/load
+      - run: mypy backend/src evaluation tests/load
       - run: alembic upgrade head
-      - run: pytest
+      - run: pytest backend/tests tests/load
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -54,7 +54,7 @@ jobs:
       - name: Start the demo stack and index bundled sources offline
         working-directory: .
         run: |
-          docker compose up -d --build frontend worker
+          APP_REVISION="$GITHUB_SHA" docker compose --profile research up -d --build --wait frontend worker research
           docker compose run --build --rm --no-deps -T index python -m citizen_support.retrieval.index --offline
       - name: Wait for the worker and demo API behind nginx
         working-directory: .
@@ -72,17 +72,20 @@ jobs:
           echo '::error::Demo stack did not become ready'
           exit 1
       - name: Check responsive layouts with mocked API responses
-        run: npm run e2e -- layout.spec.ts
+        run: npm run e2e -- layout.spec.ts research.spec.ts
       - name: Exercise citizen and operator journeys against Docker
         working-directory: .
         run: |
           password="$(docker compose exec -T api cat /run/citizen/operator_password)"
           test -n "$password"
           echo "::add-mask::$password"
-          OPERATOR_PASSWORD="$password" npm --prefix frontend run e2e -- journey.spec.ts
+          coordinator="$(docker compose --profile research exec -T research cat /research/coordinator_password)"
+          test -n "$coordinator"
+          echo "::add-mask::$coordinator"
+          OPERATOR_PASSWORD="$password" RESEARCH_PASSWORD="$coordinator" npm --prefix frontend run e2e -- journey.spec.ts research-live.spec.ts
       - if: failure()
         working-directory: .
-        run: docker compose ps --all
+        run: docker compose --profile research ps --all
       - if: always()
         working-directory: .
-        run: docker compose down --volumes
+        run: docker compose --profile research down --volumes
