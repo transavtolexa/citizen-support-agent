@@ -10,13 +10,21 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
-from . import exchange, participant, runs, store
+from citizen_support.database.db import engine
+from citizen_support.integrations import cloud
+
+from . import exchange, paid, participant, runs, store
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     store.initialize()
-    yield
+    try:
+        yield
+    finally:
+        await paid.shutdown()
+        await cloud.close()
+        await engine.dispose()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -89,4 +97,5 @@ def logout(request: Request, response: Response) -> dict[str, bool]:
 api.include_router(runs.router)
 api.include_router(participant.router)
 api.include_router(exchange.router)
+api.include_router(paid.router)
 app.include_router(api)

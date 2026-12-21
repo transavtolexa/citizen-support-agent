@@ -459,3 +459,70 @@ def test_research_external_audit_is_bound_to_the_dataset(coordinator: TestClient
         assert coordinator.post("runs/holdout/import", json=payload).status_code == status
     user = start_role(coordinator, "manual", "M", "holdout")
     assert user.get("materials").is_success
+
+
+def test_experiment_launch_requires_access_confirmation_and_real_setup(coordinator: TestClient):
+    uri = "runs/sample/auto"
+    body = dict(mode="chat", confirmed=True, limit_rub=4)
+    state = coordinator.get(uri).json()
+    assert not state["enabled"] and state["modes"]["chat"]["estimate_rub"] > 0
+    assert coordinator.post(uri, json=body).status_code == 409
+    for patch in (
+        dict(confirmed=False),
+        dict(confirmed="true"),
+        dict(limit_rub=2.99),
+        dict(limit_rub=81),
+        dict(mode="manual"),
+    ):
+        assert coordinator.post(uri, json=body | patch).status_code == 422
+    member = invite(coordinator, "manual", "M")
+    assert member.post(uri, json=body).status_code == 403
+    assert member.get(uri).status_code == member.get(uri + ".csv").status_code == 403
+    assert coordinator.post("runs", json={"name": "closed", "split": "control"}).is_success
+    assert coordinator.post("runs/closed/auto", json=body).status_code == 409
+
+
+def test_single_metered_job_and_write_once_results(coordinator: TestClient, monkeypatch, tmp_path):
+    import asyncio
+    import time
+
+    from pydantic import SecretStr
+
+    from citizen_support.core.config import settings
+    from citizen_support.integrations import budget
+    from evaluation.schema import Result
+
+    ledger = tmp_path / "ledger"
+    monkeypatch.setattr(settings, "cloud_ledger_file", ledger)
+    monkeypatch.setattr(settings, "llm_api_key", SecretStr("fixture"))
+    monkeypatch.setattr(settings, "embedding_api_key", SecretStr("fixture"))
+    assert coordinator.post("runs", json={"name": "guarded", "split": "dev"}).is_success
+    uri = "runs/guarded/auto"
+    body = dict(mode="agent", confirmed=True, limit_rub=3)
+    calls = []
+
+    async def fake(case, *args, **kwargs):
+        calls.append(case.id)
+        await asyncio.sleep(0.075)
+        ticket = budget.reserve(ledger, budget.GPT)
+        with pytest.raises(budget.BudgetError):
+            budget.reserve(ledger, budget.GPT)
+        budget.settle(ledger, ticket, 50, 5, 500)
+        return Result(id=case.id, turns=[], error="TimeoutError", cost_rub=0.001)
+
+    monkeypatch.setattr(protocol, "run_case", fake)
+    assert coordinator.get(uri).json()["enabled"] and not calls
+    assert coordinator.post(uri, json=body).status_code == 202
+    assert coordinator.post(uri, json=body | dict(mode="chat")).status_code == 409
+    for _ in range(100):
+        state = coordinator.get(uri).json()["modes"]["agent"]
+        if state["status"] == "done":
+            break
+        time.sleep(0.02)
+    assert state["status"] == "done" and state["processed"] == 2
+    assert state["metrics"]["errors"] == 2 and len(calls) == 2
+    assert "agent,errors,2" in coordinator.get(uri + ".csv").text
+    assert coordinator.post(uri, json=body).status_code == 409
+    assert coordinator.post(uri, json=body | dict(mode="chat", limit_rub=80)).status_code == 409
+    (store.name_path("guarded") / "agent.jsonl").write_text("")
+    assert coordinator.get(uri).status_code == 409
