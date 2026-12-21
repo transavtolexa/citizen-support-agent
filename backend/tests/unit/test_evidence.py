@@ -465,3 +465,64 @@ async def test_repair_lists_only_valid_paragraphs_and_never_redirects_a_citation
     monkeypatch.setattr(cloud, "generate", generate)
     draft = (await ground_batch([(task, [SOURCE, other])]))[1]
     assert attempts == 2 and draft.status == "UNAVAILABLE" and not draft.sources
+
+
+@pytest.mark.parametrize(
+    ("text", "quote", "ready"),
+    [
+        (
+            "Декларацию отправляют заказным письмом с описью вложения.",
+            "Декларацию можно направить по почте с описью вложения.",
+            False,
+        ),
+        (
+            "Заявление направляют с описью вложения.",
+            "Заявление направляют по почте заказным письмом.",
+            False,
+        ),
+        (
+            "Письмо направляют с уведомлением о вручении.",
+            "Письмо направляют по почте.",
+            False,
+        ),
+        (
+            "Запрос отправляют заказным письмом.",
+            "Запрос допускается отправить заказным письмом.",
+            True,
+        ),
+        (
+            "Решение принимают в течение пяти дней со дня получения заявления.",
+            "Решение принимают в течение пяти дней со дня получения подтверждения сведений.",
+            False,
+        ),
+        (
+            "Справка готова через три рабочих дня.",
+            "Справка готова через три рабочих дня с момента проверки документов.",
+            False,
+        ),
+        (
+            "Ответ высылают в течение недели.",
+            "Ответ высылают по почте.",
+            False,
+        ),
+        (
+            "Срок составляет пять дней.",
+            "Срок составляет пять дней.",
+            True,
+        ),
+        (
+            "Ответ придёт в течение пяти дней со дня получения подтверждения.",
+            "Ответ направляется в течение пяти дней со дня получения подтверждения.",
+            True,
+        ),
+    ],
+)
+def test_delivery_and_start_event_must_be_supported_even_on_model_pass(text, quote, ready):
+    source = SOURCE.model_copy(update={"excerpt": quote})
+    claim = Claim(source_id=source.source_id, text=text, quote=quote)
+    proposal = Proposal(claims=[claim], complete=True, conflict=False)
+    verdict = Verdict(supported=[True], applicable=True, complete=True, conflict=False)
+    draft = validate(proposal, verdict, [source])
+    assert (draft.status == "READY") is ready
+    if not ready:
+        assert not draft.text and not draft.sources

@@ -57,6 +57,8 @@ _INSTRUCTION = """Напиши краткий ответ гражданину н
 как возможность, без слов «нужно», «следует» и без утверждений о единственном способе.
 Условия разных объектов из одного перечня нельзя смешивать. Не повторяй вывод вторым тезисом.
 Не заменяй общий критерий на частное правило по итогам года. Не додумывай даты начала и окончания.
+Способ доставки и приложения бери только из абзаца своей задачи. Не переноси их между процедурами.
+Если не спрашивают о сроке, не добавляй его. Иначе дословно сохрани событие, от которого он идёт.
 Не добавляй примеры, лишние категории получателей и оговорки о других случаях.
 Употребляй «декларация» без номера, если в абзаце есть только это слово.
 Не цитируй идентификаторы источников в text. Не повторяй текст целиком.
@@ -105,6 +107,21 @@ _ACCESS_ERROR = "Сохраните условие личного получен
 _AUTHORITY_ERROR = "Сохраните возрастное ограничение и альтернативный документ о полномочиях."
 _EXCLUSIVE_ERROR = "Сохраните условие об оплате исключительно медицинских услуг."
 _FORMAT_ERROR = "Формат файла на сайте не подтверждает способ выдачи документа."
+_DELIVERY_ERROR = "Уберите неподтверждённое условие доставки. Используйте только свою цитату."
+_TIME_ERROR = "Уберите лишний срок или дословно сохраните условие начала его отсчёта."
+_DELIVERY_TERMS = (
+    re.compile(r"\bзаказн\w*\s+(?:письм|отправлен|корреспонденц)", re.I),
+    re.compile(r"\bопис\w*\s+вложени", re.I),
+    re.compile(r"\bуведомлени\w*\s+о\s+вручении", re.I),
+)
+_DURATION = re.compile(
+    r"\b(?:в течение|через|не позднее|в срок до|не более|в пределах|срок составляет)\s+"
+    r"((?:\w+\s+){0,4}?(?:дн\w*|день|сут\w*|недел\w*|месяц\w*|час\w*|лет|год\w*))\b",
+    re.I,
+)
+_START_EVENT = re.compile(
+    r"\b(?i:со? (?:дня|даты|момента)|от даты|после получения)\s+.+?(?=[.!?;](?:$|\s+[А-ЯЁ])|$)"
+)
 _FORM_NUMBER = re.compile(r"\b3\s*[-‐‑–—]?\s*ндфл\b", re.I)
 _LINKED = re.compile(r"^При этом\b.{0,100}\b(?:необходимо|обязательно|следует|нужно)\b", re.I)
 _CRITERION = re.compile(r"возраст|ограничени|требовани|какие условия|что проверить", re.I)
@@ -132,6 +149,18 @@ def _generic_declaration(text: str) -> str:
 
 
 def _lost_condition(line: str, quote: str) -> str | None:
+    if any(term.search(line) and not term.search(quote) for term in _DELIVERY_TERMS):
+        return _DELIVERY_ERROR
+    durations = _DURATION.findall(line.casefold())
+    if durations:
+        # A duration by itself does not establish when the clock starts. A shortened
+        # paraphrase can change the triggering event even with an unchanged number.
+        original = _canonical(quote)
+        events = _START_EVENT.findall(original)
+        if not set(durations) <= set(_DURATION.findall(original.casefold())) or (
+            events and not any(event.casefold() in line.casefold() for event in events)
+        ):
+            return _TIME_ERROR
     if (
         re.search(r"могут быть приложены|вправе приложить", quote, re.I)
         and re.search(r"прилож|прикреп|с копи|представ.{0,20}копи", line, re.I)
@@ -442,6 +471,8 @@ async def ground_batch(pairs: list[tuple[Task, list[Source]]]) -> dict[int, Draf
                 _AUTHORITY_ERROR,
                 _EXCLUSIVE_ERROR,
                 _FORMAT_ERROR,
+                _DELIVERY_ERROR,
+                _TIME_ERROR,
             ):
                 problem = provisional.reason
                 if problem == _QUOTE_ERROR:
