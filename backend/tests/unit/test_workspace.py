@@ -135,3 +135,110 @@ def test_research_control_gate(coordinator: TestClient) -> None:
     assert coordinator.post("runs/holdout/assign", json={"role": "manual"}).status_code == 409
     invite(coordinator, "audit", "A", "holdout")
     assert coordinator.post("runs/holdout/assign", json={"role": "audit"}).is_success
+
+
+def human_answer(ticket: str) -> dict:
+    return {
+        "id": ticket,
+        "tasks": [
+            {
+                "task_id": 1,
+                "category": "APPEALS",
+                "subcategory": "APPEAL",
+                "priority": "NORMAL",
+                "priority_reason": "Общий вопрос",
+                "recipient": "CITIZEN_APPEALS",
+                "summary": "Обращение",
+                "decision": "ANSWER",
+                "reply": "Самостоятельная формулировка",
+                "escalation_reason": None,
+                "sources": [LINK],
+            }
+        ],
+    }
+
+
+def start_role(coordinator: TestClient, role: str, name: str, run: str = "sample") -> TestClient:
+    person = invite(coordinator, role, name, run)
+    assert coordinator.post(f"runs/{run}/assign", json={"role": role}).is_success
+    assert person.get("work").json()["current"] is None
+    return person
+
+
+def test_research_participant_isolation_and_turn_replay(coordinator: TestClient) -> None:
+    peer = invite(coordinator, "manual", "M1")
+    user = start_role(coordinator, "manual", "M2")
+    current = user.post("next").json()["current"]
+    assert current.keys() == {"id", "draft", "user", "turns", "active", "dispute", "paused"}
+    assert "Только для эксперта" not in str(current)
+    assert user.get("materials").json()["documents"][0]["url"] == LINK
+    assert "json" not in user.get("materials").json()["guide"].lower()
+    other = peer.post("next").json()["current"]
+    assert other["user"] != current["user"]
+    assert peer.post("submit", json=human_answer(current["id"])).status_code == 409
+    msg = human_answer(current["id"])
+    msg["tasks"][0].update(decision="CLARIFY", reply="Какой год?", sources=[])
+    second = user.post("submit", json=msg).json()["current"]
+    assert second["id"] != current["id"] and second["user"] == "Не знаю."
+    assert "retrieved" not in second["turns"][0]["tasks"][0]
+    assert user.post("submit", json=msg).status_code == 409
+    completed = human_answer(second["id"])
+    assert user.post("submit", json=completed).json() == {"current": None, "total": 1, "done": 1}
+    assert user.post("submit", json=completed).status_code == 409
+    assert user.post("next").json()["current"] is None
+
+
+def test_research_timer_drafts_and_revoked_tickets(
+    coordinator: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from evaluation.workspace import participant
+
+    clock = [100]
+    monkeypatch.setattr(participant, "time", SimpleNamespace(time=lambda: clock[0]))
+    user = start_role(coordinator, "manual", "M2")
+    ticket = user.post("next").json()["current"]["id"]
+    clock[0] += 180
+    state = {
+        "id": ticket,
+        "draft": {"reply": "Текст 123456789012", "sources": [LINK]},
+        "paused": True,
+    }
+    assert user.post("save", json=state).json() == {"active": 20}
+    assert user.post("submit", json=human_answer(ticket)).status_code == 409
+    clock[0] += 500
+    current = user.post("next").json()["current"]
+    assert "123456789012" not in current["draft"]["reply"]
+    assert current["draft"]["sources"] == [LINK]
+    clock[0] += 5
+    assert user.post("submit", json=human_answer(ticket)).is_success
+    with store.connection() as db:
+        row = db.execute("SELECT result FROM assignments WHERE ticket=?", (ticket,)).fetchone()
+        turn = json.loads(row[0])[0]
+        assert turn["operator_seconds"] == 25
+        assert turn["seconds"] == 185
+    new = user.post("next").json()["current"]
+    assert user.post("save", json={**state, "id": new["id"]}).is_success
+    coordinator.post("runs/sample/revoke", json={"name": "M2"})
+    assert user.get("work").status_code == 403
+    other = start_role(coordinator, "manual", "M3")
+    current = other.post("next").json()["current"]
+    assert current["draft"] is None and current["id"] != new["id"]
+
+
+def test_research_audit_separate_controls(coordinator: TestClient) -> None:
+    assert coordinator.post("runs", json={"name": "holdout", "split": "control"}).is_success
+    user = invite(coordinator, "manual", "M", "holdout")
+    assert user.get("materials").status_code == 409
+    auditor = start_role(coordinator, "audit", "A", "holdout")
+    item = auditor.post("next").json()["current"]
+    assert item["reference"]["tasks"][0]["facts"] == ["Только для эксперта"]
+    assert auditor.post("submit", json=human_answer(item["id"])).status_code == 403
+    verdict = dict(
+        id=item["id"], classification=True, evidence=False, decisions=True, clarification=True
+    )
+    assert auditor.post("submit", json=verdict).status_code == 422
+    assert auditor.post("submit", json={**verdict, "notes": "Неполный источник"}).is_success
+    assert coordinator.get("runs").json()[0]["invalid_audits"] == 1
