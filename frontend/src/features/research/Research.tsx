@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef, type RefObject } from 'react'
 import {
   QueryClient,
   QueryClientProvider,
@@ -15,6 +15,7 @@ import { ApiError } from '../../shared/api'
 import { Button, ErrorNote, Loading } from '../../shared/ui'
 import { type Identity, read, post, roles } from './api'
 import { Coordinator } from './Coordinator'
+import { Participant } from './Participant'
 import './research.css'
 
 const key = ['research-session']
@@ -53,7 +54,13 @@ function Login() {
   )
 }
 
-function Private({ identity }: { identity: Identity }) {
+function Private({
+  identity,
+  beforeExit,
+}: {
+  identity: Identity
+  beforeExit: RefObject<(() => Promise<void>) | null>
+}) {
   const outer = useQueryClient()
   // Separate, ephemeral query cache per identity. Never persist research data in the browser.
   const [scope] = useState(() => {
@@ -72,7 +79,11 @@ function Private({ identity }: { identity: Identity }) {
   })
   return (
     <QueryClientProvider client={scope}>
-      {identity.role === 'coordinator' ? <Coordinator /> : <Loading />}
+      {identity.role === 'coordinator' ? (
+        <Coordinator />
+      ) : (
+        identity.role && <Participant role={identity.role} beforeExit={beforeExit} />
+      )}
     </QueryClientProvider>
   )
 }
@@ -89,8 +100,12 @@ export default function Research() {
     refetchInterval: 30000,
     retry: false,
   })
+  const beforeExit = useRef<(() => Promise<void>) | null>(null)
   const logout = useMutation({
-    mutationFn: () => post('/logout'),
+    mutationFn: async () => {
+      await beforeExit.current?.()
+      return post('/logout')
+    },
     onSuccess: () => client.setQueryData(key, { role: null, run: null, name: null }),
   })
   const identity = session.data
@@ -138,7 +153,7 @@ export default function Research() {
         {!identity ? (
           !session.error && <Loading />
         ) : identity.role ? (
-          <Private key={JSON.stringify(identity)} identity={identity} />
+          <Private key={JSON.stringify(identity)} identity={identity} beforeExit={beforeExit} />
         ) : (
           <Login />
         )}

@@ -312,3 +312,55 @@
     }
   }
 }
+@layer components {
+  .lab-work {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  .lab-work fieldset {
+    padding: 0;
+    border: 0;
+    margin: 0;
+  }
+  .lab-library {
+    position: sticky;
+    top: 18px;
+    max-height: calc(100dvh - var(--bar) - 36px);
+    overflow: auto;
+    font-size: 14px;
+    scrollbar-width: thin;
+  }
+  .lab-library details {
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+  }
+  .lab-library summary small {
+    font-size: 12px;
+  }
+  .lab-tools {
+    padding-block: 15px;
+  }
+  .lab-verdict {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--line);
+    padding: 13px 0;
+  }
+  @media (max-width: 900px) {
+    .lab-work {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .lab-library {
+      order: -1;
+      position: static;
+      max-height: min(350px, 48vh);
+    }
+  }
+}
