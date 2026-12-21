@@ -624,6 +624,44 @@ def test_usability_csv_validates_the_whole_batch(coordinator: TestClient) -> Non
     assert coordinator.post(url, json={"content": content}).status_code == 409
 
 
+def _legacy_ratings(path: Path) -> dict[str, str]:
+    import json
+
+    rows = []
+    for item in store.jsonl(path / "review/items.jsonl"):
+        match = dict(goal=1, task_id=1, correct=True, supported=True, understandable=True)
+        if rows:  # Exactly one missing judgment in a packet of otherwise valid ratings.
+            match["complete"] = True
+        rows.append(
+            json.dumps(dict(blind_id=item["blind_id"], matches=[match], solved=True, useful_turn=1))
+        )
+    return {"file": "ratings.jsonl", "content": "\n".join(rows)}
+
+
+def test_legacy_dev_rating_does_not_inflate_accuracy_or_automation(coordinator: TestClient) -> None:
+    import csv
+
+    _complete_manual(coordinator)
+    path = store.name_path("sample")
+    with store.connection(write=True) as db:
+        protocol.write(path / "agent.jsonl", store.jsonl(path / "manual.jsonl"))
+        store.register(db, path, "agent.jsonl")
+    base = "runs/sample/"
+    assert coordinator.post(base + "blind", json={"modes": ["agent"]}).is_success
+    assert coordinator.post(base + "import", json=_legacy_ratings(path)).is_success
+    url = base + "export/report."
+    metrics = coordinator.get(url + "json").json()["metrics"]["agent"]
+    for group in (metrics["all"], metrics["groups"]["reference"]):
+        assert group["accuracy"]["value"] == group["automation"]["value"] == 1
+        assert group["answer_completeness"] is group["correct_automation_in_scope"] is None
+        for field in ("answer_accuracy", "correct_automation"):
+            assert group[field] is group["intervals_95"][field] is None
+    rows = csv.DictReader(coordinator.get(url + "csv").text.splitlines())
+    uncertain = [row for row in rows if row["metric"] == "correct_automation"]
+    assert len(uncertain) == 2 and all(row["value"] == row["high_95"] == "" for row in uncertain)
+    assert "—" in coordinator.get(url + "svg").text
+
+
 def test_control_metrics_stay_hidden_until_independent_review(coordinator: TestClient) -> None:
     from evaluation.experiments import review
 
@@ -659,6 +697,9 @@ def test_control_metrics_stay_hidden_until_independent_review(coordinator: TestC
         assert coordinator.get(base + "export/" + file).status_code == 404
     assert coordinator.post(base + "blind", json={"modes": ["manual", "chat", "agent"]}).is_success
     assert coordinator.get(base + "auto.csv").status_code == 409
+    assert coordinator.post(base + "import", json=_legacy_ratings(path)).status_code == 422
+    assert coordinator.get(base + "auto.csv").status_code == 409
+    assert not (path / "ratings.jsonl").exists() and not (path / "report.json").exists()
     judge = start_role(coordinator, "review", "R", "holdout")
     for _ in range(6):
         item = judge.post("next").json()["current"]

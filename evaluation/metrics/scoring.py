@@ -121,6 +121,7 @@ def score(
             counts["missed_urgent"] += predicted_priority != "URGENT"
         required = answers = 0
         timely = correct = good_answers = True
+        unrated_answer = False
         routed = complete
         for index, goal in enumerate(goals, 1):
             match = paired.get(index)
@@ -148,6 +149,7 @@ def score(
                 counts["expected_answers"] += 1
                 if match and match.complete is None:
                     counts["unrated_completeness"] += 1
+                    unrated_answer = True
                 counts["complete_answers"] += bool(
                     match and match.complete and after and after.decision == "ANSWER"
                 )
@@ -176,14 +178,20 @@ def score(
         counts["handoff"] += bool(timeline)
         counts["unneeded"] += bool(timeline and not required)
         counts["answers"] += bool(answers)
-        counts["good_answers"] += bool(answers and good_answers)
+        # A legacy review can still prove a failure. If it might be a success,
+        # completeness is needed before we can report the rate for that cohort.
+        if answers and good_answers:
+            counts["uncertain_answers" if unrated_answer else "good_answers"] += 1
         counts["auto"] += auto
         successful = auto and correct and not required and bool(review and review.solved)
-        counts["good_auto"] += successful
+        auto_key = (
+            "uncertain_auto" if any(m.complete is None for m in paired.values()) else "good_auto"
+        )
+        counts[auto_key] += successful
         if case.group != "unrelated":
             counts["related"] += 1
             counts["auto_related"] += auto
-            counts["good_auto_related"] += successful
+            counts[auto_key + "_related"] += successful
         counts["solved"] += bool(review and review.solved)
         if review and review.useful_turn:
             if review.useful_turn > len(row.turns):
@@ -232,14 +240,20 @@ def score(
         "missed_incidents": fraction(counts["missed_incidents"], counts["incidents"]),
         "recipient_accuracy": fraction(counts["address"], n),
         "automation": fraction(counts["auto"], n),
-        "correct_automation": fraction(counts["good_auto"], n),
+        "correct_automation": None
+        if counts["uncertain_auto"]
+        else fraction(counts["good_auto"], n),
         "automation_in_scope": fraction(counts["auto_related"], counts["related"]),
-        "correct_automation_in_scope": fraction(counts["good_auto_related"], counts["related"]),
+        "correct_automation_in_scope": None
+        if counts["uncertain_auto_related"]
+        else fraction(counts["good_auto_related"], counts["related"]),
         "escalation_recall": fraction(counts["timely"], counts["required"]),
         "missed_escalations": counts["required"] - counts["timely"],
         "unnecessary_escalations": fraction(counts["unneeded"], counts["handoff"]),
         "handoffs": counts["handoff"],
-        "answer_accuracy": fraction(counts["good_answers"], counts["answers"]),
+        "answer_accuracy": None
+        if counts["uncertain_answers"]
+        else fraction(counts["good_answers"], counts["answers"]),
         "technical_errors": fraction(counts["errors"], n),
         "solved": fraction(counts["solved"], n),
         "understandable": fraction(counts["clear"], counts["tasks"]),
@@ -253,6 +267,8 @@ def score(
     }
     report["intervals_95"] = {
         metric: interval(report[metric]["numerator"], report[metric]["denominator"])
+        if report[metric] is not None
+        else None
         for metric in (
             "accuracy",
             "decomposition_accuracy",

@@ -72,6 +72,8 @@ def report(path: Path, ratings: Path) -> dict[str, Any]:
     ):
         raise ValueError("Provide one review for every blinded item")
     for item in ratings_list:
+        if spec["split"] == "control" and any(m.complete is None for m in item.matches):
+            raise ValueError("Control requires an explicit completeness judgment for each match")
         mode, case_id = assignments[item.blind_id]
         reviews[mode][case_id] = item
     metrics: dict[str, dict[str, Any]] = {}
