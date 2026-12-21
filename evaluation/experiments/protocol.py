@@ -154,7 +154,7 @@ def _package(
             "cloud_timeout": settings.cloud_timeout,
             "prices": prices,
             "max_attempts": 1 if settings.cloud_ledger_file else 3,
-            "max_output_tokens": 2048 if settings.cloud_ledger_file else 4096,
+            "max_output_tokens": budget.MAX_OUTPUT,
             "demo": settings.demo,
         },
     )
@@ -170,7 +170,7 @@ def check_configuration(path: Path, spec: dict[str, Any]) -> None:
         or spec["cloud_timeout"] != settings.cloud_timeout
         or spec["step_limit"] != settings.job_timeout
         or spec["max_attempts"] != (1 if settings.cloud_ledger_file else 3)
-        or spec["max_output_tokens"] != (budget.MAX_OUTPUT if settings.cloud_ledger_file else 4096)
+        or spec["max_output_tokens"] != budget.MAX_OUTPUT
     ):
         raise ValueError("Code or model configuration changed")
     if settings.cloud_ledger_file and (

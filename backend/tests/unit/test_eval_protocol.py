@@ -154,7 +154,7 @@ def test_container_without_git_uses_image_revision(tmp_path, monkeypatch):
     protocol._package(path, "dev", dataset("dev"), "rev", [], None)
     spec = protocol.manifest(path)
     assert spec["git"] == "a" * 40
-    assert spec["max_attempts"] == 1 and spec["max_output_tokens"] == 2048
+    assert spec["max_attempts"] == 1 and spec["max_output_tokens"] == 4096
 
 
 async def test_ablation_and_controls_are_fenced(tmp_path, monkeypatch):

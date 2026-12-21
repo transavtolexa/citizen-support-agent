@@ -236,7 +236,7 @@ async def generate[T: BaseModel](
                     },
                 },
                 reasoning_effort="low" if selected == "openai/gpt-oss-120b" else omit,
-                max_tokens=budget.MAX_OUTPUT if settings.cloud_ledger_file else 4096,
+                max_tokens=budget.MAX_OUTPUT,
                 temperature=0,
             )
             if response.usage:
@@ -252,6 +252,11 @@ async def generate[T: BaseModel](
             _track("output_tokens", record.output_tokens)
         choice = response.choices[0]
         if choice.finish_reason != "stop" or not choice.message.content or choice.message.refusal:
+            log.warning(
+                "completion_unavailable",
+                schema=schema.__name__,
+                truncated=choice.finish_reason == "length",
+            )
             raise ValueError("Incomplete completion")
         return schema.model_validate_json(choice.message.content, strict=True)
 

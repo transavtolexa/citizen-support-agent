@@ -15,7 +15,7 @@ TARIFFS: Final = (RATES["prompt"] / 1000, RATES["completion"] / 1000, RATES["emb
 LIMIT: Final = 80_000_000_000
 NANO: Final = 1_000_000_000
 _cap: ContextVar[int] = ContextVar("experiment_cap", default=LIMIT)
-MAX_OUTPUT: Final = 2048
+MAX_OUTPUT: Final = 4096
 GPT: Final = "openai/gpt-oss-120b"
 QWEN: Final = "Qwen/Qwen3-Embedding-0.6B"
 

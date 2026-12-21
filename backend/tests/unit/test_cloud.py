@@ -145,7 +145,7 @@ async def test_budgeted_failure_remains_reserved_and_never_retries(apis, monkeyp
     chat.side_effect = TimeoutError()
     with pytest.raises(cloud.CloudError):
         await cloud.generate("internal", "synthetic", Example)
-    assert chat.await_count == 1 and chat.call_args.kwargs["max_tokens"] == 2048
+    assert chat.await_count == 1 and chat.call_args.kwargs["max_tokens"] == 4096
     with closing(sqlite3.connect(path)) as db:
         amount, cost = db.execute("SELECT reserved,actual FROM charges").fetchone()
         assert amount > 0 and cost is None
