@@ -80,7 +80,7 @@ def describe(db: sqlite3.Connection, path: Path) -> Data:
         ready.append("blind")
     if (path / "report.json").is_file():
         ready.append("report")
-    files = sorted(file for file in store.EXPORTS if (path / file).is_file())
+    files = store.downloads(path, spec)
     if counts["invalid"]:
         files.append("unresolved.jsonl")
     return dict(

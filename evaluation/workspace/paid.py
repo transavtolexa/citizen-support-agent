@@ -23,8 +23,6 @@ from .store import Data
 router = APIRouter(prefix="/runs/{run}")
 type RunPath = Annotated[Path, Depends(store.coordinator_path)]
 MODES: tuple[System, ...] = ("chat", "agent")
-# Rounded up from development averages. This is informational only, never a spending cap.
-PER_CASE = {"chat": 0.06, "agent": 0.10}
 _jobs: dict[tuple[Path, System], asyncio.Task[None]] = {}
 log = structlog.get_logger(__name__)
 
@@ -35,7 +33,7 @@ class Launch(Input):
     limit_rub: float = Field(ge=3, le=budget.LIMIT / budget.NANO, allow_inf_nan=False)
 
 
-def _mode(path: Path, mode: System, total: int) -> Data:
+def _mode(path: Path, mode: System, total: int, *, show_metrics: bool) -> Data:
     final = path / f"{mode}.jsonl"
     partial = path / f"{mode}.partial"
     metrics = None
@@ -43,11 +41,12 @@ def _mode(path: Path, mode: System, total: int) -> Data:
     if final.is_file():
         state = "done"
         count = total
-        metrics = {
-            k: v
-            for k, v in from_run(path, mode).items()
-            if isinstance(v, (float, int)) or v is None
-        }
+        if show_metrics:
+            metrics = {
+                k: v
+                for k, v in from_run(path, mode).items()
+                if isinstance(v, (float, int)) or v is None
+            }
     else:
         state = (
             "running" if (path, mode) in _jobs else "incomplete" if partial.exists() else "ready"
@@ -63,7 +62,7 @@ def _mode(path: Path, mode: System, total: int) -> Data:
         status=state,
         processed=count,
         total=total,
-        estimate_rub=round(PER_CASE[mode] * total, 2),
+        estimate_rub=protocol.estimate(mode, total),
         metrics=metrics,
     )
 
@@ -91,7 +90,8 @@ def status(path: RunPath) -> Data:
     with store.connection() as db:
         spec = store.verify(db, path)
         total = db.execute("SELECT total FROM runs WHERE name=?", (path.name,)).fetchone()[0]
-        modes = {m: _mode(path, m, total) for m in MODES}
+        show_metrics = store.results_visible(path, spec)
+        modes = {m: _mode(path, m, total, show_metrics=show_metrics) for m in MODES}
     ledger = settings.cloud_ledger_file
     held = budget.held(ledger) if ledger else 0
     remaining = max(0, budget.LIMIT - held) // (budget.NANO // 100) / 100
@@ -115,10 +115,9 @@ def _publish(pending: Path, target: Path) -> None:
         store.register(db, target.parent, target.name)
 
 
-async def _run(path: Path, body: Launch, lock: BinaryIO, ledger: Path) -> None:
+async def _run(path: Path, body: Launch, lock: BinaryIO) -> None:
     try:
-        with budget.allowance(ledger, body.limit_rub):
-            await protocol.automatic(path, body.mode, publish=_publish)
+        await protocol.automatic(path, body.mode, limit_rub=body.limit_rub, publish=_publish)
         log.info("experiment_finished", mode=body.mode)
     except Exception as exc:
         # Never include provider responses, credentials or evaluation contents in logs.
@@ -148,15 +147,12 @@ async def launch(path: RunPath, body: Launch) -> Data:
             raise HTTPException(409, state["reason"])
         if mode["status"] != "ready" or body.limit_rub > state["remaining_rub"]:
             raise HTTPException(409, "Нельзя повторить запуск или превысить остаток")
-        if (
-            protocol.manifest(path)["split"] == "control"
-            and body.limit_rub < mode["estimate_rub"] + 3
-        ):
-            raise HTTPException(
-                409, "Для контроля нужен отдельный бюджет с запасом на резервирование"
-            )
+        try:
+            protocol.check_control_budget(path, body.mode, body.limit_rub)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
         mode["status"] = "running"
-        _jobs[path, body.mode] = asyncio.create_task(_run(path, body, lock, ledger))
+        _jobs[path, body.mode] = asyncio.create_task(_run(path, body, lock))
         return state
     except BaseException:
         lock.close()
@@ -166,6 +162,8 @@ async def launch(path: RunPath, body: Launch) -> Data:
 @router.get("/auto.csv")
 def export(path: RunPath) -> Response:
     modes = status(path)["modes"]
+    if not store.results_visible(path, protocol.manifest(path)):
+        raise HTTPException(409, "Итоги контроля станут доступны после слепой проверки.")
     stream = io.StringIO()
     writer = csv.writer(stream)
     writer.writerow(["mode", "preliminary_metric", "value"])

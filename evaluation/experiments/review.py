@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from evaluation.dataset import dataset, digest, read_rows
-from evaluation.experiments.protocol import manifest, save, write
+from evaluation.experiments.protocol import check_control, manifest, save, write
 from evaluation.metrics.scoring import score
 from evaluation.schema import Mode, Result, Review
 
@@ -22,6 +22,7 @@ def read_results(path: Path, mode: Mode, ids: set[str]) -> dict[str, Result]:
 
 def blind(path: Path, modes: list[Mode]) -> None:
     spec = manifest(path)
+    check_control(path, spec, modes=modes)
     cases = {c.id: c for c in dataset(spec["split"])}
     assignments = {}
     packet = []
@@ -59,9 +60,10 @@ def blind(path: Path, modes: list[Mode]) -> None:
 
 def report(path: Path, ratings: Path) -> dict[str, Any]:
     spec = manifest(path)
+    key = json.loads((path / "key.json").read_text())
+    check_control(path, spec, modes=list(key["files"]))
     cases = dataset(spec["split"])
     by_id = {c.id: c for c in cases}
-    key = json.loads((path / "key.json").read_text())
     assignments = key["assignments"]
     reviews: dict[Mode, dict[str, Review]] = {mode: {} for mode in key["files"]}
     ratings_list = read_rows(ratings, Review)

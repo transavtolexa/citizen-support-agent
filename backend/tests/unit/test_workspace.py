@@ -622,3 +622,106 @@ def test_usability_csv_validates_the_whole_batch(coordinator: TestClient) -> Non
     assert data["all"]["sessions"] == data["all"]["n"] == 2
     assert coordinator.get("usability.csv").content.decode("utf-8") == content
     assert coordinator.post(url, json={"content": content}).status_code == 409
+
+
+def test_control_metrics_stay_hidden_until_independent_review(coordinator: TestClient) -> None:
+    from evaluation.experiments import review
+
+    base = "runs/holdout/"
+    assert coordinator.post("runs", json={"name": "holdout", "split": "control"}).is_success
+    path = store.name_path("holdout")
+    with pytest.raises(FileNotFoundError, match="audit"):
+        review.blind(path, ["manual"])
+    with pytest.raises(FileNotFoundError, match="audit"):
+        protocol.import_human(path, path / "input", preview=True)
+    auditor = start_role(coordinator, "audit", "A", "holdout")
+    for _ in range(2):
+        _approved(auditor)
+    assert coordinator.post(base + "seal", json={"role": "audit"}).is_success
+    worker = start_role(coordinator, "manual", "M", "holdout")
+    for _ in range(2):
+        item = worker.post("next").json()["current"]
+        assert worker.post("submit", json=human_answer(item["id"])).is_success
+    assert coordinator.post(base + "seal", json={"role": "manual"}).is_success
+    with pytest.raises(ValueError, match="all three"):
+        review.blind(path, ["manual"])
+    assert not (path / "review").exists()
+    # Synthetic copies check publication boundaries, no model calls or real holdout.
+    for mode in ("agent", "chat"):
+        file = f"{mode}.jsonl"
+        with store.connection(write=True) as db:
+            protocol.write(path / file, store.jsonl(path / "manual.jsonl"))
+            store.register(db, path, file)
+        status = coordinator.get(base + "auto").json()["modes"][mode]
+        assert status["status"] == "done" and status["metrics"] is None
+        assert coordinator.get(base + "auto.csv").status_code == 409
+        assert file not in coordinator.get("runs").json()[0]["files"]
+        assert coordinator.get(base + "export/" + file).status_code == 404
+    assert coordinator.post(base + "blind", json={"modes": ["manual", "chat", "agent"]}).is_success
+    assert coordinator.get(base + "auto.csv").status_code == 409
+    judge = start_role(coordinator, "review", "R", "holdout")
+    for _ in range(6):
+        item = judge.post("next").json()["current"]
+        assert judge.post("submit", json=_verdict(item["id"])).is_success
+    assert coordinator.post(base + "seal", json={"role": "review"}).is_success
+    assert coordinator.get(base + "auto").json()["modes"]["chat"]["metrics"]["n"] == 2
+    assert coordinator.get(base + "auto.csv").is_success
+    assert coordinator.get(base + "export/chat.jsonl").is_success
+
+
+async def test_cli_control_audit_and_per_mode_budget(
+    coordinator: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from citizen_support.core.config import settings
+    from citizen_support.integrations import budget
+    from evaluation import __main__ as cli
+
+    # The coordinator fixture redirects all references to two temporary cases.
+    assert coordinator.get("runs").json()[0]["total"] == 2
+    path = protocol.directory("holdout")
+    args = ["evaluation", "prepare", "holdout", "--split", "control"]
+    monkeypatch.setattr(sys, "argv", args)
+    with pytest.raises(ValueError, match="--audit"):
+        await cli.main()
+    assert not path.exists()
+    audit = tmp_path / "audit.jsonl"
+    checksum = dataset.digest(tmp_path / "control.jsonl")
+    protocol.write(
+        audit,
+        [
+            dict(
+                id=f"c-{i}",
+                task_count=1,
+                reviewer="Verifier",
+                classification=True,
+                decisions=True,
+                evidence=True,
+                clarification=True,
+                dataset_sha256=checksum,
+            )
+            for i in range(2)
+        ],
+    )
+    monkeypatch.setattr(settings, "cloud_ledger_file", tmp_path / "ledger")
+    monkeypatch.setattr(sys, "argv", args + ["--audit", str(audit)])
+    await cli.main()
+    dataset.validate_audit("control", path / "audit.jsonl")
+    assert protocol.manifest(path)["prices"] == list(budget.TARIFFS)
+    args = ["evaluation", "auto", "holdout", "chat", "--confirm-control"]
+    monkeypatch.setattr(sys, "argv", args)
+    with pytest.raises(ValueError, match="--limit-rub"):
+        await cli.main()
+    for limit in (None, float("nan"), 3, 81):
+        with pytest.raises(ValueError, match="бюджет"):
+            protocol.check_control_budget(path, "chat", limit)
+    protocol.check_control_budget(path, "chat", 3.12)
+    # Enough for chat alone, insufficient for both outstanding modes.
+    monkeypatch.setattr(budget, "held", lambda _: budget.LIMIT - 3_150_000_000)
+    with pytest.raises(ValueError, match="бюджет"):
+        protocol.check_control_budget(path, "chat", 3.12)
+    assert not (path / "chat.partial").exists()
+    (path / "agent.partial").touch()
+    with pytest.raises(ValueError, match="прерван"):
+        protocol.check_control_budget(path, "chat", 3.12)

@@ -3,11 +3,12 @@
 import argparse
 import asyncio
 import json
+import shutil
 from pathlib import Path
 
 from citizen_support.core.config import settings
 from citizen_support.database.db import engine
-from citizen_support.integrations import cloud
+from citizen_support.integrations import budget, cloud
 from evaluation.dataset import Audit, dataset, inspect_splits, validate_audit
 from evaluation.experiments.protocol import (
     automatic,
@@ -38,6 +39,9 @@ def parse_args() -> argparse.Namespace:
             )
             command.add_argument("--split", choices=["dev", "control"], default="dev")
             command.add_argument(
+                "--audit", type=Path, help="Утверждённый аудит JSONL, обязателен для control"
+            )
+            command.add_argument(
                 "--rates",
                 type=float,
                 nargs=3,
@@ -47,6 +51,9 @@ def parse_args() -> argparse.Namespace:
         elif name == "auto":
             command.add_argument("mode", choices=["agent", "chat"])
             command.add_argument("--confirm-control", action="store_true")
+            command.add_argument(
+                "--limit-rub", type=float, help="Лимит расходов на запуск, обязателен для control"
+            )
         elif name == "blind":
             command.add_argument(
                 "--modes",
@@ -63,6 +70,9 @@ async def main() -> None:
     args = parse_args()
     action = args.action
     if action == "check":
+        if args.schema and not args.audit:
+            print(json.dumps(Audit.model_json_schema(), indent=2))
+            return
         inspect_splits(dataset("dev"), dataset("control"))
         if args.audit:
             validate_audit(args.split, args.audit)
@@ -71,13 +81,22 @@ async def main() -> None:
     path = directory(args.run)
     try:
         if action == "prepare":
-            await prepare(path, args.split, args.rates, variant=args.variant)
+            if args.split == "control" and args.audit is None:
+                raise ValueError("Provide approved --audit before preparing control")
+            if args.audit:
+                validate_audit(args.split, args.audit)
+            rates = args.rates or (budget.TARIFFS if settings.cloud_ledger_file else None)
+            await prepare(path, args.split, rates, variant=args.variant)
+            if args.audit:
+                shutil.copyfile(args.audit, path / "audit.jsonl")
         elif action == "auto":
             if not settings.cloud_ledger_file:
                 raise ValueError("Set CLOUD_LEDGER_FILE for paid experiments")
-            if manifest(path)["split"] == "control" and not args.confirm_control:
-                raise ValueError("Control requires separate approval and --confirm-control")
-            await automatic(path, args.mode)
+            if manifest(path)["split"] == "control" and (
+                not args.confirm_control or args.limit_rub is None
+            ):
+                raise ValueError("Control requires --confirm-control and --limit-rub")
+            await automatic(path, args.mode, limit_rub=args.limit_rub)
         elif action == "blind":
             blind(path, list(dict.fromkeys(args.modes)))
         elif action == "report":
@@ -93,5 +112,5 @@ async def main() -> None:
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, budget.BudgetError) as error:
         raise SystemExit(str(error)) from None

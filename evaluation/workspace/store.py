@@ -222,6 +222,15 @@ def require_audit(path: Path, spec: Data) -> None:
         validate_audit("control", path / "audit.jsonl")
 
 
+def results_visible(path: Path, spec: Data) -> bool:
+    return spec["split"] == "dev" or (path / "report.json").is_file()
+
+
+def downloads(path: Path, spec: Data) -> list[str]:
+    files = EXPORTS if results_visible(path, spec) else EXPORTS - {"agent.jsonl", "chat.jsonl"}
+    return sorted(file for file in files if (path / file).is_file())
+
+
 def coordinator_path(run: str, request: Request) -> Path:
     """Shared guard for every paid endpoint, including status and downloads."""
     coordinator(request)

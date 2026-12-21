@@ -47,6 +47,7 @@ def _staged(db: sqlite3.Connection, path: Path) -> Iterator[Path]:
         for file in (
             "run.json",
             "manual/corpus.jsonl",
+            "audit.jsonl",
             "manual.jsonl",
             "agent.jsonl",
             "chat.jsonl",
@@ -249,7 +250,7 @@ def export(run: str, file: str) -> Response:
                 for a in rows
                 if not all((a.classification, a.evidence, a.decisions, a.clarification))
             ).encode()
-        elif file in store.EXPORTS and (path / file).is_file():
+        elif file in store.downloads(path, spec):
             if file not in {"run.json", "audit.jsonl"}:
                 require_audit(path, spec)
             content = (path / file).read_bytes()

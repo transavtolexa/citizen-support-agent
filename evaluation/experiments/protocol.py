@@ -9,6 +9,7 @@ import re
 import secrets
 import subprocess
 from collections.abc import Callable, Iterable
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,10 @@ from evaluation.baselines import manual
 from evaluation.baselines.chat import GUIDE
 from evaluation.dataset import ROOT, Split, dataset, digest, read_rows, validate_audit
 from evaluation.experiments.automatic import System, Tariffs, Variant, run_case
-from evaluation.schema import Case, Record, Result
+from evaluation.schema import Case, Mode, Record, Result
+
+# Rubles per case, rounded up from development averages. Not an actual spending cap.
+PER_CASE: dict[System, float] = {"chat": 0.06, "agent": 0.10}
 
 
 def directory(name: str) -> Path:
@@ -160,6 +164,53 @@ def _package(
     )
 
 
+def check_control(
+    path: Path,
+    spec: dict[str, Any],
+    *,
+    require_manual: bool = False,
+    modes: list[Mode] | None = None,
+) -> None:
+    """Apply the same holdout restrictions to CLI and workspace file exchange."""
+    if spec["split"] != "control":
+        return
+    if spec.get("variant") != "full":
+        raise ValueError("Control requires a frozen full system")
+    validate_audit("control", path / "audit.jsonl")
+    if modes is not None and (len(modes) != 3 or set(modes) != {"manual", "chat", "agent"}):
+        raise ValueError("Control requires all three modes")
+    if require_manual or modes is not None:
+        ids = {c.id for c in dataset("control")}
+        for mode in modes or ["manual"]:
+            rows = read_rows(path / f"{mode}.jsonl", Result)
+            if (
+                len(rows) != len(ids)
+                or {r.id for r in rows} != ids
+                or (mode == "manual" and any(r.error == "missing" or not r.turns for r in rows))
+            ):
+                raise ValueError(f"Complete the {mode} arm before control")
+
+
+def estimate(mode: System, total: int) -> float:
+    return round(PER_CASE[mode] * total, 2)
+
+
+def check_control_budget(path: Path, mode: System, limit_rub: float | None) -> None:
+    """Check the selected arm and the estimated cost of all outstanding arms."""
+    if manifest(path)["split"] != "control":
+        return
+    ledger = settings.cloud_ledger_file
+    if ledger is None or limit_rub is None or not math.isfinite(limit_rub):
+        raise ValueError("Для контроля укажите отдельный бюджет.")
+    if any((path / f"{m}.partial").exists() for m in PER_CASE):
+        raise ValueError("Контрольный прогон был прерван. Перед новым запуском разберите сбой.")
+    total = len(dataset("control"))
+    remaining = (budget.LIMIT - budget.held(ledger)) / budget.NANO
+    pending = sum(estimate(m, total) for m in PER_CASE if not (path / f"{m}.jsonl").is_file())
+    if remaining < pending + 3 or not estimate(mode, total) + 3 <= limit_rub <= remaining:
+        raise ValueError("Для контроля нужен бюджет на оставшиеся режимы и 3 ₽ на резервирование.")
+
+
 def check_configuration(path: Path, spec: dict[str, Any]) -> None:
     if settings.demo or spec["demo"]:
         raise ValueError("Automatic experiments require real keys and an indexed Cloud.ru corpus")
@@ -181,25 +232,21 @@ def check_configuration(path: Path, spec: dict[str, Any]) -> None:
         raise ValueError("Rates or models differ from the ledger")
     if (path / "key.json").exists():
         raise ValueError("Experiment already blinded")
-    if spec["split"] == "control":
-        if spec.get("variant") != "full" or not settings.cloud_ledger_file:
-            raise ValueError("Control requires a frozen full system and an explicit budget")
-        validate_audit("control", path / "audit.jsonl")
-        rows = read_rows(path / "manual.jsonl", Result)
-        ids = {c.id for c in dataset("control")}
-        if (
-            len(rows) != len(ids)
-            or {r.id for r in rows} != ids
-            or any(r.error == "missing" or not r.turns for r in rows)
-        ):
-            raise ValueError("Complete the manual arm before control")
+    if spec["split"] == "control" and not settings.cloud_ledger_file:
+        raise ValueError("Control requires an explicit budget")
+    check_control(path, spec, require_manual=True)
 
 
 async def automatic(
-    path: Path, mode: System, *, publish: Callable[[Path, Path], None] | None = None
+    path: Path,
+    mode: System,
+    *,
+    limit_rub: float | None = None,
+    publish: Callable[[Path, Path], None] | None = None,
 ) -> None:
     spec = manifest(path)
     check_configuration(path, spec)
+    check_control_budget(path, mode, limit_rub)
     variant = spec.get("variant", "full")
     if variant != "full" and mode != "agent":
         raise ValueError("Ablations only apply to the agent")
@@ -210,7 +257,11 @@ async def automatic(
     if target.exists():
         raise FileExistsError(target)
     pending = path / f"{mode}.partial"
-    with pending.open("x") as output:
+    ledger = settings.cloud_ledger_file
+    if limit_rub is not None and (ledger is None or not math.isfinite(limit_rub)):
+        raise ValueError("A spending limit requires a ledger and a finite amount")
+    cap = budget.allowance(ledger, limit_rub) if ledger and limit_rub is not None else nullcontext()
+    with cap, pending.open("x") as output:
         for case in dataset(spec["split"]):
             result = await run_case(case, mode, spec["step_limit"], spec["prices"], variant=variant)
             output.write(result.model_dump_json() + "\n")
@@ -228,6 +279,7 @@ async def automatic(
 
 def import_human(path: Path, input_file: Path, *, preview: bool) -> list[dict[str, str]]:
     spec = manifest(path)
+    check_control(path, spec)
     if digest(path / "manual" / "corpus.jsonl") != spec["corpus"]:
         raise ValueError("Manual reference corpus changed")
     cases: list[Case] = dataset(spec["split"])
@@ -236,5 +288,7 @@ def import_human(path: Path, input_file: Path, *, preview: bool) -> list[dict[st
         return pending
     if pending:
         raise ValueError("Not all submitted clarifications are complete. Run manual-next.")
+    if spec["split"] == "control" and any(not row.turns for row in rows):
+        raise ValueError("Complete the manual arm before control")
     write(path / "manual.jsonl", rows)
     return []
