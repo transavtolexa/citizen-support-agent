@@ -176,3 +176,95 @@ test('длинные многострочные ответы и ссылки п�
     await expect(page.getByLabel('Ваш вопрос')).toBeInViewport()
   }
 })
+
+for (const operator of [false, true]) {
+  test(
+    'переписка из 1 000 сообщений · ' + (operator ? 'оператор' : 'гражданин'),
+    async ({ page }) => {
+      test.setTimeout(60000)
+      await page.setViewportSize({ width: 320, height: 680 })
+      const card = appeal()
+      const chat = conversation()
+      const entries = Array.from({ length: 1000 }, (_, index) => {
+        const id = index + 1
+        const role = id % 2 ? 'citizen' : operator ? 'operator' : 'agent'
+        const text = 'Сообщение № ' + id
+        return message({
+          id,
+          role,
+          text: role === 'citizen' ? text : '**' + text + '**',
+          sources: id % 100 === 0 ? [source] : [],
+        })
+      })
+      const cursors: number[] = []
+      await page.route('**/api/v1/session', (r) =>
+        r.fulfill({ json: { ...session, operator: operator ? 'Анна' : null } }),
+      )
+      await page.route(
+        operator ? '**/api/v1/operator/appeals?*' : '**/api/v1/conversations?*',
+        (r) => r.fulfill({ json: { total: 1, items: [operator ? card : chat] } }),
+      )
+      await page.route(
+        operator ? '**/api/v1/operator/appeals/1?*' : '**/api/v1/conversations/12/messages*',
+        (r) => {
+          const query = new URL(r.request().url()).searchParams
+          const before = Number(query.get('before'))
+          if (before) cursors.push(before)
+          const end = before ? before - 1 : entries.length
+          const start = Math.max(0, end - Number(query.get('limit')))
+          const batch = entries.slice(start, end)
+          return r.fulfill({
+            json: operator
+              ? { ...card, messages: batch, has_more: start > 0 }
+              : { conversation: chat, items: batch, has_more: start > 0 },
+          })
+        },
+      )
+      await page.goto(operator ? '/operator' : '/chat/12')
+      const thread = page.getByRole('region', { name: 'Переписка' })
+      const bubbles = thread.locator('.bubble')
+      await expect(page.locator(operator ? '#opThread .bubble' : '#scroll .bubble')).toHaveCount(
+        100,
+      )
+      if (operator) await page.getByText(card.summary).click()
+      const last = thread.getByText('Сообщение № 1000', { exact: true })
+      await expect(last).toBeInViewport()
+      await thread.focus()
+      await expect(thread).toBeFocused()
+      if (operator) {
+        await page.getByRole('button', { name: 'Разбор', exact: true }).click()
+        await expect(page.getByRole('heading', { name: 'Разбор обращения' })).toBeVisible()
+        await page.getByRole('button', { name: 'Диалог', exact: true }).click()
+        await expect(last).toBeInViewport()
+      }
+      const more = thread.getByRole('button', { name: 'Ранние сообщения' })
+      for (let count = 100; count < 1000; count += 100) {
+        await thread.press('Home')
+        await expect(more).toBeInViewport()
+        const anchor = thread.getByText('Сообщение № ' + (1001 - count), { exact: true })
+        await expect(anchor).toBeInViewport()
+        await more.press('Enter')
+        await expect(bubbles).toHaveCount(count + 100)
+        await expect(anchor).toBeInViewport()
+      }
+      expect(cursors).toEqual([901, 801, 701, 601, 501, 401, 301, 201, 101])
+      await expect(more).toHaveCount(0)
+      await expect(thread.getByRole('link')).toHaveCount(10)
+      const displayed = await bubbles.evaluateAll((nodes) =>
+        nodes.map((el) => Number(el.textContent.match(/Сообщение № (\d+)/)?.[1])),
+      )
+      expect(displayed).toEqual(entries.map((entry) => entry.id))
+      const first = thread.getByText('Сообщение № 1', { exact: true })
+      for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: 800 })
+        expect(await thread.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+          1,
+        )
+        await thread.press('Home')
+        await expect(first).toBeInViewport()
+        await thread.press('End')
+        await expect(last).toBeInViewport()
+      }
+    },
+  )
+}

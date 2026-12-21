@@ -74,11 +74,25 @@ export function Thread({
 }: Props) {
   const scroll = useRef<HTMLDivElement>(null)
   const before = useRef(0)
+  const atEnd = useRef(true)
   const last = messages.at(-1)
   useLayoutEffect(() => {
     const el = scroll.current!
+    atEnd.current = true
     el.scrollTop = el.scrollHeight
   }, [last?.id, pendingText])
+  useLayoutEffect(() => {
+    // Mobile operator tabs can load a thread while hidden. Follow the end when
+    // it becomes visible or Markdown finishes layout, unless reading older messages.
+    if (typeof ResizeObserver === 'undefined') return
+    const el = scroll.current!
+    const observer = new ResizeObserver(() => {
+      if (el.clientHeight && atEnd.current && !before.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el)
+    observer.observe(el.firstElementChild!)
+    return () => observer.disconnect()
+  }, [])
   useLayoutEffect(() => {
     const el = scroll.current!
     if (!fetchingEarlier && before.current) {
@@ -87,7 +101,17 @@ export function Thread({
     }
   }, [fetchingEarlier])
   return (
-    <div className="scroller" ref={scroll} id={operator ? 'opThread' : 'scroll'}>
+    <div
+      className="scroller"
+      ref={scroll}
+      id={operator ? 'opThread' : 'scroll'}
+      role="region"
+      aria-label="Переписка"
+      tabIndex={0}
+      onScroll={({ currentTarget: el }) => {
+        if (el.clientHeight) atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 2
+      }}
+    >
       <div id={operator ? undefined : 'messages'} role="log" aria-live="polite">
         {loadEarlier && (
           <div className="text-center mb-5">
