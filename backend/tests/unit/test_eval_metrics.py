@@ -253,6 +253,22 @@ def test_development_exports_are_aggregate_only_and_refuse_holdout(tmp_path, mon
     assert ElementTree.parse(output / "development.svg").getroot().tag.endswith("svg")
     with pytest.raises(FileExistsError):
         benchmark.export([trial], output)
+    resumed = tmp_path / "resumed"
+    resumed.mkdir()
+    failed = Result(
+        id=SINGLE.id,
+        turns=[],
+        error="CloudError",
+        usage={"metered_calls": 0, "llm_calls": 1},
+    )
+    write(resumed / "agent.jsonl", [failed])
+    [line] = benchmark.summarize([resumed])
+    assert line["unmetered_calls"] == line["llm_calls"] == line["errors"] == 1
+    assert line["input_tokens"] is line["cost_rub"] is line["rub_per_appeal"] is None
+    failed.cost_rub = 0
+    write(resumed / "chat.jsonl", [failed])
+    with pytest.raises(ValueError, match="price"):
+        benchmark.summarize([resumed])
     spec["split"] = "control"
     with pytest.raises(ValueError, match="development"):
         benchmark.summarize([trial])

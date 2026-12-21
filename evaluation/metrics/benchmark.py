@@ -86,10 +86,18 @@ def summarize(runs: Sequence[Path]) -> list[Row]:
                 raise ValueError("Incomplete development arm")
             metrics = preview(cases, results, mode)
             usage: Counter[str] = Counter()
+            missing = 0
             for item in results.values():
+                calls = item.usage.get("llm_calls", 0) + item.usage.get("embedding_calls", 0)
+                metered = item.usage.get("metered_calls")
+                if metered is None or min(item.usage.values()) < 0 or metered > calls:
+                    raise ValueError("Invalid provider accounting")
+                if metered < calls and item.cost_rub is not None:
+                    raise ValueError("Unknown usage cannot have a price")
+                missing += calls - metered
                 usage.update(item.usage)
-            if not usage or usage["metered_calls"] != usage["llm_calls"] + usage["embedding_calls"]:
-                raise ValueError("Incomplete provider accounting")
+            # A resumed run can be complete even if the provider omitted usage
+            # on a failed request. Keep the error in the metrics and blank totals.
             durations = sorted(
                 sum(t.seconds for t in r.turns) for r in results.values() if r.turns and not r.error
             )
@@ -108,15 +116,12 @@ def summarize(runs: Sequence[Path]) -> list[Row]:
                     max_output=spec["max_output_tokens"],
                     n=metrics["n"],
                     turns=turns,
+                    llm_calls=usage["llm_calls"],
+                    embedding_calls=usage["embedding_calls"],
+                    unmetered_calls=missing,
                     **{
-                        k: usage[k]
-                        for k in (
-                            "llm_calls",
-                            "embedding_calls",
-                            "input_tokens",
-                            "output_tokens",
-                            "embedding_tokens",
-                        )
+                        k: None if missing else usage[k]
+                        for k in ("input_tokens", "output_tokens", "embedding_tokens")
                     },
                     micro_precision=metrics["micro_precision"]["value"],
                     micro_recall=metrics["micro_recall"]["value"],
