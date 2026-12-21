@@ -237,7 +237,6 @@ async def generate[T: BaseModel](
 ) -> T:
     client = _client("llm")
     selected = model or settings.llm_model
-    concise = False
 
     async def request() -> T:
         async with _meter(selected) as record:
@@ -255,9 +254,7 @@ async def generate[T: BaseModel](
                         "strict": True,
                     },
                 },
-                reasoning_effort=("minimal" if concise else "low")
-                if selected == budget.GPT
-                else omit,
+                reasoning_effort="low" if selected == budget.GPT else omit,
                 max_tokens=budget.MAX_OUTPUT,
                 temperature=0,
             )
@@ -295,7 +292,6 @@ async def generate[T: BaseModel](
     except _Truncated:
         # A partial JSON document must never enter a prompt or reach an end user.
         # A fresh call acquires its own quota slot and budget reservation.
-        concise = True
         system += "\nВерни компактный JSON без повторов. Сохрани все задачи и условия."
         return await _call("llm", selected, request)
 

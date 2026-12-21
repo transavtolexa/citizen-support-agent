@@ -198,5 +198,6 @@ async def test_recover_only_from_confirmed_truncation(apis, monkeypatch, tmp_pat
     assert chat.await_count == usage.metered_calls == usage.llm_calls == 2
     assert usage.output_tokens == 50
     assert budget.held(path) == (budget.RATES["prompt"] * 200 + budget.RATES["completion"] * 50)
-    assert [a.kwargs["reasoning_effort"] for a in chat.await_args_list] == ["low", "minimal"]
+    assert [a.kwargs["reasoning_effort"] for a in chat.await_args_list] == ["low", "low"]
+    assert chat.await_args_list[0].kwargs["messages"] != chat.await_args_list[1].kwargs["messages"]
     assert "partial material" not in str(chat.await_args_list[1])
