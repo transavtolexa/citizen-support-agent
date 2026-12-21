@@ -1,6 +1,7 @@
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from opentelemetry import trace
 
@@ -11,6 +12,9 @@ from citizen_support.agent.policy import DOCUMENTS, NO_COVERAGE, Intent, escalat
 from citizen_support.core.config import settings
 from citizen_support.core.privacy import mask
 from citizen_support.core.schemas import Draft, Source, Task
+
+if TYPE_CHECKING:
+    from citizen_support.retrieval.search import Mode
 
 tracer = trace.get_tracer(__name__)
 
@@ -50,7 +54,9 @@ def assemble(intents: list[Intent], previous: list[Task], message_id: int | None
     return list(tasks.values())
 
 
-async def retrieve(task: Task, demo: bool, guide: str | None = None) -> list[Source]:
+async def retrieve(
+    task: Task, demo: bool, guide: str | None = None, *, mode: "Mode" = "hybrid"
+) -> list[Source]:
     from citizen_support.retrieval.search import search
 
     doc = guide or DOCUMENTS[task.category].get(task.subcategory)
@@ -85,7 +91,8 @@ async def retrieve(task: Task, demo: bool, guide: str | None = None) -> list[Sou
             return []
         if task.subcategory == "EDUCATION" and re.search("брат|сестр|супруг", task.summary, re.I):
             return []
-    query = task.facts
+    card = demo or bool(guide) or task.requires_human
+    query = task.facts if not task.requires_human else doc
     if not demo and not guide and re.search(r"почт", task.summary, re.I):
         query += " по почте почтовое отправление"
     with tracer.start_as_current_span(
@@ -97,8 +104,9 @@ async def retrieve(task: Task, demo: bool, guide: str | None = None) -> list[Sou
             year=task.year,
             region=task.region,
             regional_only=regional_only,
-            document_id=doc if demo or guide else None,
-            curated_only=demo or bool(guide),
+            document_id=doc if card else None,
+            curated_only=card,
+            mode="hybrid" if card else mode,
         )
 
 
@@ -109,22 +117,25 @@ async def respond(
     *,
     progress: Progress | None = None,
     message_id: int | None = None,
+    search_mode: "Mode" = "hybrid",
+    use_guides: bool = True,
 ) -> list[Task]:
     demo = not settings.llm_api_key
+    message = mask(text)
     with tracer.start_as_current_span(
         "agent.analysis", record_exception=False, set_status_on_exception=False
     ):
-        intents = await analyze(mask(text), previous, history, demo)
+        intents = await analyze(message, previous, history, demo)
     tasks = assemble(intents, previous, message_id)
     unchanged = {id(t) for t in previous}
     current = [t for t in tasks if id(t) not in unchanged]
     guides: dict[int, str | None] = {}
-    if len(current) == 1:
-        guides[current[0].task_id] = guide_for(mask(text), current[0])
-    elif current and not previous and not history:
+    if use_guides and len(current) == 1:
+        guides[current[0].task_id] = guide_for(message, current[0])
+    elif use_guides and current and not previous and not history:
         # Match only original clauses, never a shortened model summary. Require the
         # local split and every routed topic to agree before using any shortcut.
-        parts = local_plan(mask(text), [])
+        parts = local_plan(message, [])
         if [(p.category, p.subcategory) for p in parts] == [
             (t.category, t.subcategory) for t in current
         ]:
@@ -150,7 +161,14 @@ async def respond(
         await progress("searching", [])
     # TaskGroup also cancels siblings when one retrieval fails or the job is superseded.
     async with asyncio.TaskGroup() as group:
-        requests = [group.create_task(retrieve(t, demo, guides.get(t.task_id))) for t in pending]
+        requests = [
+            group.create_task(
+                retrieve(t, demo, guides.get(t.task_id))
+                if search_mode == "hybrid"
+                else retrieve(t, demo, guides.get(t.task_id), mode=search_mode)
+            )
+            for t in pending
+        ]
     generation = []
     for task, request in zip(pending, requests, strict=True):
         guide = guides.get(task.task_id)

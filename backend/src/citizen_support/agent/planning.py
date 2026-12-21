@@ -44,7 +44,7 @@ _RULES: list[tuple[str, Category, str]] = [
         "TECHNICAL",
     ),
     (
-        r"войти|зайти|\bвход(?:а|е|у|ом)?\b|залогин|доступ.{0,25}кабинет|регистрационн\w* карт",
+        r"во[ий]ти|зайти|\bвход(?:а|е|у|ом)?\b|залогин|доступ.{0,25}кабинет|регистрационн\w* карт",
         "ACCOUNT",
         "LOGIN",
     ),
@@ -68,11 +68,11 @@ _RULES: list[tuple[str, Category, str]] = [
     (r"упрощ[её]нн", "TAX_DEDUCTION", "SIMPLIFIED"),
     (r"вычет", "TAX_DEDUCTION", "DEDUCTION"),
     (r"бланк|форм[ауые] (?:деклар|3)", "NDFL", "FORMS"),
-    (r"деклар|деклац|3\s*[-‑‐]?\s*ндфл", "NDFL", "DECLARATION"),
+    (r"деклар|деклац|деклорац|3\s*[-‑‐]?\s*ндфл", "NDFL", "DECLARATION"),
     (r"ндфл|доход|резидентств", "NDFL", "INCOME"),
     (r"льгот|ставк", "PROPERTY", "BENEFITS"),
     (r"транспорт|автомоб|машин", "PROPERTY", "TRANSPORT"),
-    (r"зем[её]л|участок", "PROPERTY", "LAND"),
+    (r"зем[её]?л|участок", "PROPERTY", "LAND"),
     (r"имущест|квартир|недвижим|гараж", "PROPERTY", "PROPERTY"),
     (
         r"переплат|возврат (?:от налогов|средств|денег)|положительн.{0,5}сальдо|вернуть деньги",
@@ -300,8 +300,18 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
         parts = [text]
     elif (
         len(parts) == 2
-        and re.match(r"^(?:в |для |к |из |это |интересует)", parts[1], re.I)
-        and classify(parts[1])[1] == "UNCLEAR"
+        and re.match(
+            r"^(?:в |для |к |из |это |интересу(?:ет|ют)|важн[оы] |только )", parts[1], re.I
+        )
+        and (
+            classify(parts[1])[1] == "UNCLEAR"
+            or any(
+                t.decision == "CLARIFY"
+                and classify(parts[1])[1] == t.subcategory
+                and classify(parts[0])[1] == "UNCLEAR"
+                for t in previous
+            )
+        )
     ):
         parts = [text]
     if len(parts) > 1 and has_incident(text) and not any(has_incident(s) for s in parts):
@@ -362,7 +372,8 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
             if sub == "UNCLEAR" or (old.subcategory == "EDUCATION" and sub == "CHILDREN"):
                 category, sub = old.category, old.subcategory
             context = old.summary
-            if old.facts and old.facts not in context:
+            # Search expansions may mention alternatives the citizen never selected.
+            if old.decision != "CLARIFY" and old.facts and old.facts not in context:
                 context += " · " + old.facts
             if not years and old.year is None:
                 years = re.findall(r"\b20\d\d\b", context)
@@ -376,6 +387,13 @@ def local_plan(text: str, previous: list[Task]) -> list[Intent]:
             year = result[-1].year
         region = area[0] if area else old.region if old else None
         action, question = _action(part, sub, year, region)
+        if (
+            sub == "UNCLEAR"
+            and old
+            and old.rounds == 1
+            and old.question == "Уточните, с каким налоговым вопросом нужна помощь?"
+        ):
+            question = "Что нужно сделать — подать документ, проверить налог или получить справку?"
         if old and old.subcategory == "NOTIFICATION" and "не открывается" in text.lower():
             category, sub, action = "ACCOUNT", "TECHNICAL", "search"
         if old and old.subcategory == "NOTIFICATION" and "нет" in text.lower():
@@ -485,6 +503,32 @@ def _reconcile(
     return item
 
 
+def _filled_slot(text: str, item: Intent, previous: list[Task]) -> bool:
+    """Resolve a concrete answer to a locally asked question, never a case-specific dispute."""
+    prior = next((t for t in previous if t.task_id == item.continues), None)
+    if not prior or prior.decision != "CLARIFY" or item.action != "search":
+        return False
+    if prior.category != item.category or REDACTED in text or OBSTACLE.search(text):
+        return False
+    # Only skip planning when this exact routing rule asked for a detail and it
+    # has now been supplied. All evidence, period and region checks still run.
+    before, question = _action(prior.summary, prior.subcategory, prior.year, prior.region)
+    return (
+        before == "clarify"
+        and (
+            prior.subcategory == item.subcategory
+            or prior.subcategory == "APPEAL"
+            and item.subcategory == "COMPLAINT"
+        )
+        and prior.question == question
+        and prior.subcategory
+        in {"EDUCATION", "PURCHASE", "PROPERTY", "DECLARATION", "REFUND", "APPEAL"}
+        and not re.search(
+            r"мне положен|конкретно мне|мой случай|отказ|оспор|проверь|задерж", text, re.I
+        )
+    )
+
+
 async def analyze(text: str, previous: list[Task], history: list[str], demo: bool) -> list[Intent]:
     previous = [
         task
@@ -500,6 +544,15 @@ async def analyze(text: str, previous: list[Task], history: list[str], demo: boo
     if (
         demo
         or not local
+        or len(local) == 1
+        and _filled_slot(text, local[0], previous)
+        or len(local) == 1
+        and local[0].subcategory == "UNCLEAR"
+        and local[0].action == "clarify"
+        and (
+            local[0].continues is not None
+            or re.search(r"\b(?:это|туда|там|такие|оттуда)\b", text, re.I)
+        )
         or any(
             i.action in ("incident", "operator", "blocked", "individual", "unsupported", "repeat")
             for i in local
