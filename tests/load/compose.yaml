@@ -1,0 +1,70 @@
+# Use only via tests/load/run.py. No host ports, outbound route or provider credentials.
+x-safe: &safe
+  LLM_API_KEY: ""
+  EMBEDDING_API_KEY: ""
+  CLOUD_BASE_URL: http://127.0.0.1:1
+  CLOUD_PARALLELISM: "18"
+  MAX_PENDING: "120"
+x-app: &app
+  image: ${COMPOSE_PROJECT_NAME}-api
+  build: !reset null
+  restart: "no"
+  environment: *safe
+  cpus: 1.5
+  mem_limit: 1g
+services:
+  db:
+    ports: !reset []
+    command: postgres -c shared_preload_libraries=pg_stat_statements
+    cpus: 2
+    mem_limit: 2g
+    restart: "no"
+  migrate:
+    <<: *app
+  index:
+    <<: *app
+    command: ["sh", "-ec", "cp -R /offline/. data/knowledge/raw/ && exec python -m citizen_support.retrieval.index --offline"]
+    volumes:
+      - ./data/knowledge/raw:/offline:ro
+  api:
+    environment: *safe
+    mem_limit: 2g
+    cpus: 1.5
+    restart: "no"
+  worker:
+    <<: *app
+    environment:
+      <<: *safe
+      WORKER_PARALLELISM: ${LOAD_WORKERS:-12}
+    volumes:
+      - ./tests/load:/load:ro
+      - ./tmp_docs/checks/load:/results
+    command: python /load/provider.py
+  frontend:
+    ports: !reset []
+    cpus: 1
+    mem_limit: 512m
+    restart: "no"
+  grafana:
+    ports: !reset []
+    cpus: 0.5
+    mem_limit: 512m
+    restart: "no"
+  prometheus:
+    ports: !reset []
+    cpus: 0.5
+    mem_limit: 512m
+    restart: "no"
+  driver:
+    image: ${COMPOSE_PROJECT_NAME}-api
+    environment: *safe
+    volumes:
+      - ./tests/load:/load:ro
+      - ./tmp_docs/checks/load:/results
+    command: python /load/driver.py
+    mem_limit: 1g
+    cpus: 1.5
+    init: true
+networks:
+  default:
+    internal: true
