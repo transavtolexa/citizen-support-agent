@@ -181,3 +181,43 @@ def test_processing_time_labor_and_incident_priority_are_separate():
 
     failed = score([SINGLE], {}, {}, "agent")
     assert failed["processing_seconds"]["value"] is None and failed["without_duration"] == 1
+
+
+def test_development_exports_are_aggregate_only_and_refuse_holdout(tmp_path, monkeypatch):
+    from xml.etree import ElementTree
+
+    from evaluation.experiments.protocol import write
+    from evaluation.metrics import benchmark
+
+    monkeypatch.setattr(benchmark, "dataset", lambda split: [SINGLE])
+    spec = dict(
+        split="dev",
+        demo=False,
+        dataset="sample",
+        corpus="corpus",
+        source="src",
+        knowledge="kb",
+        llm="gpt",
+        embedding="embedding",
+        prices=[1, 2, 3],
+        git=None,
+        max_output_tokens=4096,
+    )
+    monkeypatch.setattr(benchmark, "manifest", lambda path: spec)
+    trial = tmp_path / "trial"
+    trial.mkdir()
+    with pytest.raises(ValueError, match="complete"):
+        benchmark.summarize([trial])
+    result = outcome(SINGLE, P)
+    result.usage = {"metered_calls": 1, "llm_calls": 1, "input_tokens": 31, "output_tokens": 24}
+    write(trial / "chat.jsonl", [result])
+    output = tmp_path / "out"
+    benchmark.export([trial], output)
+    csv = (output / "development.csv").read_text()
+    assert "correct_automation" in csv and SINGLE.prompt not in csv and P.reply not in csv
+    assert ElementTree.parse(output / "development.svg").getroot().tag.endswith("svg")
+    with pytest.raises(FileExistsError):
+        benchmark.export([trial], output)
+    spec["split"] = "control"
+    with pytest.raises(ValueError, match="development"):
+        benchmark.summarize([trial])
