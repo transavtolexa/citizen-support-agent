@@ -135,3 +135,18 @@ def test_appeal_intervals_and_grounding_denominators():
     assert s["task_precision"]["value"] == s["micro_precision"]["value"] == 0.5
     assert s["source_support"]["value"] == s["micro_recall"]["value"] == 1
     assert s["intervals_95"]["accuracy"] is None
+
+
+def test_preview_never_invents_judgments_or_drops_a_missing_appeal():
+    from evaluation.metrics.preliminary import preview
+
+    result = preview([SINGLE, MULTI], {"a": outcome(SINGLE, P)}, "agent")
+    assert result["accuracy"] == result["automation"] == 0.5
+    assert result["single_recall_at_5"] == 1
+    assert result["correct_automation"] is result["cost_rub"] is None
+    assert result["errors"] == result["timed"] == 1
+    assert result["mandatory_recall"] == 0
+    assert result["mean_seconds"] == 3
+    assert preview([SINGLE], {}, "chat")["mandatory_recall"] is None
+    with pytest.raises(ValueError):
+        preview([SINGLE], {}, "manual")
