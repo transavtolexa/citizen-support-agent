@@ -172,6 +172,18 @@ export default function Research() {
         {session.error &&
           (session.error instanceof ApiError && session.error.status === 404 ? (
             <p className="note">Раздел исследований отключён</p>
+          ) : session.error instanceof ApiError &&
+            [500, 502, 503, 504].includes(session.error.status) ? (
+            <div className="lab-card lab-stack">
+              <h1>Раздел исследований недоступен</h1>
+              <p>
+                Проверьте, запущена ли служба исследований. Для входа нужен профиль Docker Compose
+                research.
+              </p>
+              <Button variant="primary" onClick={() => void session.refetch()}>
+                Повторить подключение
+              </Button>
+            </div>
           ) : (
             <ErrorNote error={session.error} retry={() => session.refetch()} />
           ))}

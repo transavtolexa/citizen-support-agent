@@ -20,6 +20,18 @@ test('закрытый маршрут без исследовательской 
   expect([...new Set(paths)]).toEqual(['/api/research/session'])
 })
 
+test('недоступная служба исследований и повторное подключение', async ({ page }) => {
+  let ready = false
+  await page.route('**/api/research/session', (route) =>
+    route.fulfill(ready ? { json: { role: null, run: null, name: null } } : { status: 502 }),
+  )
+  await page.goto('/research')
+  await expect(page.getByRole('heading', { name: 'Раздел исследований недоступен' })).toBeVisible()
+  ready = true
+  await page.getByRole('button', { name: 'Повторить подключение' }).click()
+  await expect(page.getByRole('heading', { name: 'Вход в исследование' })).toBeVisible()
+})
+
 for (const width of [320, 1280, 1920]) {
   test(
     'ручной сценарий с уточнением, источником и сменой темы при ширине ' + width,
