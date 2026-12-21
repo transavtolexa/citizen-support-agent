@@ -112,6 +112,17 @@ async def prepare(
     await asyncio.to_thread(_package, path, split, cases, revision, corpus, prices, variant)
 
 
+def _generation_settings() -> dict[str, int | str | None]:
+    gpt = settings.llm_model == budget.GPT
+    return {
+        "max_attempts": 1 if settings.cloud_ledger_file else 3,
+        "max_output_tokens": budget.MAX_OUTPUT,
+        "max_length_repairs": 1 if gpt else 0,
+        "reasoning_effort": "low" if gpt else None,
+        "repair_reasoning_effort": "minimal" if gpt else None,
+    }
+
+
 def _package(
     path: Path,
     split: Split,
@@ -157,8 +168,7 @@ def _package(
             "step_limit": settings.job_timeout,
             "cloud_timeout": settings.cloud_timeout,
             "prices": prices,
-            "max_attempts": 1 if settings.cloud_ledger_file else 3,
-            "max_output_tokens": budget.MAX_OUTPUT,
+            **_generation_settings(),
             "demo": settings.demo,
         },
     )
@@ -220,8 +230,7 @@ def check_configuration(path: Path, spec: dict[str, Any]) -> None:
         or spec["embedding"] != cloud.embedding_space()
         or spec["cloud_timeout"] != settings.cloud_timeout
         or spec["step_limit"] != settings.job_timeout
-        or spec["max_attempts"] != (1 if settings.cloud_ledger_file else 3)
-        or spec["max_output_tokens"] != budget.MAX_OUTPUT
+        or any(spec.get(key) != value for key, value in _generation_settings().items())
     ):
         raise ValueError("Code or model configuration changed")
     if settings.cloud_ledger_file and (

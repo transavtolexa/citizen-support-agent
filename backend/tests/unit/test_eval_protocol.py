@@ -144,10 +144,13 @@ def test_manual_import_blinding_and_judgment_integrity(prepared: Path) -> None:
 
 
 def test_container_without_git_uses_image_revision(tmp_path, monkeypatch):
+    from citizen_support.integrations import budget
+
     def no_git(*args, **kwargs):
         raise FileNotFoundError
 
     monkeypatch.setattr(protocol.subprocess, "run", no_git)
+    monkeypatch.setattr(settings, "llm_model", budget.GPT)
     monkeypatch.setattr(settings, "cloud_ledger_file", tmp_path / "ledger")
     monkeypatch.setenv("APP_REVISION", "a" * 40)
     path = tmp_path / "fixture"
@@ -155,12 +158,22 @@ def test_container_without_git_uses_image_revision(tmp_path, monkeypatch):
     spec = protocol.manifest(path)
     assert spec["git"] == "a" * 40
     assert spec["max_attempts"] == 1 and spec["max_output_tokens"] == 4096
+    assert spec["max_length_repairs"] == 1
+    assert spec["reasoning_effort"] == "low"
+    assert spec["repair_reasoning_effort"] == "minimal"
+    monkeypatch.setattr(settings, "llm_model", "GigaChat/GigaChat-4-37B-A3")
+    other = tmp_path / "alternative"
+    protocol._package(other, "dev", dataset("dev"), "rev", [], None)
+    alternative = protocol.manifest(other)
+    assert alternative["max_length_repairs"] == 0
+    assert alternative["reasoning_effort"] is alternative["repair_reasoning_effort"] is None
 
 
 async def test_ablation_and_controls_are_fenced(tmp_path, monkeypatch):
     from citizen_support.integrations import budget
 
     run = tmp_path / "test"
+    monkeypatch.setattr(settings, "llm_model", budget.GPT)
     monkeypatch.setattr(settings, "llm_api_key", SecretStr("fake"))
     monkeypatch.setattr(settings, "embedding_api_key", SecretStr("fake"))
     monkeypatch.setattr(settings, "cloud_ledger_file", tmp_path / "ledger")
@@ -172,6 +185,9 @@ async def test_ablation_and_controls_are_fenced(tmp_path, monkeypatch):
     c = dataset("dev")[0]
     monkeypatch.setattr(protocol, "dataset", lambda _: [c])
     await protocol.prepare(run, "dev", budget.TARIFFS, variant="lexical")
+    for edit in ({"max_length_repairs": 0}, {"reasoning_effort": "minimal"}):
+        with pytest.raises(ValueError, match="configuration changed"):
+            protocol.check_configuration(run, protocol.manifest(run) | edit)
     with pytest.raises(ValueError, match="only apply"):
         await protocol.automatic(run, "chat")
     attempt = AsyncMock(return_value=Result(id=c.id, turns=[], error="CloudError"))
