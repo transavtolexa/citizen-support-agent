@@ -9,5 +9,11 @@
 !data
 !data/knowledge
 !data/knowledge/sources.json
+!evaluation
+!evaluation/**/*.py
+!data/evaluation
+!data/evaluation/manifest.json
+!data/evaluation/dev.jsonl
+!data/evaluation/control.jsonl
 **/__pycache__
 **/*.pyc
