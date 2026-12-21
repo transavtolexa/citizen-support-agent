@@ -160,7 +160,7 @@ def test_container_without_git_uses_image_revision(tmp_path, monkeypatch):
     assert spec["max_attempts"] == 1 and spec["max_output_tokens"] == 4096
     assert spec["max_length_repairs"] == 1
     assert spec["reasoning_effort"] == "low"
-    assert spec["repair_reasoning_effort"] == "minimal"
+    assert spec["repair_reasoning_effort"] == "low"
     monkeypatch.setattr(settings, "llm_model", "GigaChat/GigaChat-4-37B-A3")
     other = tmp_path / "alternative"
     protocol._package(other, "dev", dataset("dev"), "rev", [], None)

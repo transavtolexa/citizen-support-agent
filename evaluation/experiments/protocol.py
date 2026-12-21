@@ -1,6 +1,7 @@
 """Write-once run artifacts. Only manual/ and review/ are shared with their participants."""
 
 import asyncio
+import fcntl
 import hashlib
 import json
 import math
@@ -23,6 +24,7 @@ from evaluation.baselines import manual
 from evaluation.baselines.chat import GUIDE
 from evaluation.dataset import ROOT, Split, dataset, digest, read_rows, validate_audit
 from evaluation.experiments.automatic import System, Tariffs, Variant, run_case
+from evaluation.experiments.checkpoint import Checkpoint
 from evaluation.schema import Case, Mode, Record, Result
 
 # Rubles per case, rounded up from development averages. Not an actual spending cap.
@@ -41,17 +43,18 @@ def save(path: Path, data: object) -> None:
         f.write("\n")
 
 
+def _line(record: object) -> bytes:
+    value = (
+        record.model_dump_json()
+        if isinstance(record, Record)
+        else json.dumps(record, ensure_ascii=False, allow_nan=False)
+    )
+    return (value + "\n").encode()
+
+
 def write(path: Path, data: Iterable[object]) -> None:
-    with path.open("x") as f:
-        for record in data:
-            f.write(
-                (
-                    record.model_dump_json()
-                    if isinstance(record, Record)
-                    else json.dumps(record, ensure_ascii=False, allow_nan=False)
-                )
-                + "\n"
-            )
+    with path.open("xb") as f:
+        f.writelines(_line(record) for record in data)
 
 
 def fingerprint() -> str:
@@ -119,7 +122,7 @@ def _generation_settings() -> dict[str, int | str | None]:
         "max_output_tokens": budget.MAX_OUTPUT,
         "max_length_repairs": 1 if gpt else 0,
         "reasoning_effort": "low" if gpt else None,
-        "repair_reasoning_effort": "minimal" if gpt else None,
+        "repair_reasoning_effort": "low" if gpt else None,
     }
 
 
@@ -156,6 +159,7 @@ def _package(
         path / "run.json",
         {
             "created": datetime.now(UTC).isoformat(),
+            "run_id": secrets.token_hex(16),
             "split": split,
             "variant": variant,
             "dataset": digest(ROOT / f"{split}.jsonl"),
@@ -246,22 +250,68 @@ def check_configuration(path: Path, spec: dict[str, Any]) -> None:
     check_control(path, spec, require_manual=True)
 
 
+def _checkpoint(path: Path, mode: System, spec: dict[str, Any]) -> Checkpoint | None:
+    ledger = settings.cloud_ledger_file
+    if not ledger or spec["split"] != "dev":
+        return None
+    if not spec.get("run_id"):
+        raise ValueError("Missing run identifier")
+    return Checkpoint(path, mode, ledger, spec["run_id"])
+
+
+def resume_point(path: Path, mode: System) -> int:
+    spec = manifest(path)
+    if spec["split"] != "dev" or (path / f"{mode}.jsonl").exists():
+        raise ValueError("Only interrupted development runs can resume")
+    check_configuration(path, spec)
+    checkpoint = _checkpoint(path, mode, spec)
+    if not checkpoint or digest(path / "manual" / "corpus.jsonl") != spec["corpus"]:
+        raise ValueError("Missing ledger or invalid reference corpus")
+    return checkpoint.verify(dataset("dev"))
+
+
+async def _verify_knowledge(spec: dict[str, Any]) -> None:
+    revision, corpus = await snapshot()
+    fingerprint = hashlib.sha256()
+    for row in corpus:
+        fingerprint.update(_line(row))
+    if revision != spec["knowledge"] or fingerprint.hexdigest() != spec["corpus"]:
+        raise ValueError("Knowledge base revision or corpus changed. Discard this run.")
+
+
 async def automatic(
     path: Path,
     mode: System,
     *,
     limit_rub: float | None = None,
+    resume: bool = False,
+    processed: int | None = None,
     publish: Callable[[Path, Path], None] | None = None,
 ) -> None:
+    # Also serialize independent CLI processes. A launch lock in the browser service
+    # alone cannot protect an experiment shared between multiple clients.
+    with (path / "run.json").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        await _execute(path, mode, limit_rub, resume, processed, publish)
+
+
+async def _execute(
+    path: Path,
+    mode: System,
+    limit_rub: float | None,
+    resume: bool,
+    processed: int | None,
+    publish: Callable[[Path, Path], None] | None,
+) -> None:
     spec = manifest(path)
+    if resume and (spec["split"] != "dev" or limit_rub is None):
+        raise ValueError("Resuming requires dev and a new spending limit")
     check_configuration(path, spec)
     check_control_budget(path, mode, limit_rub)
     variant = spec.get("variant", "full")
     if variant != "full" and mode != "agent":
         raise ValueError("Ablations only apply to the agent")
-    revision, _ = await snapshot()
-    if revision != spec["knowledge"]:
-        raise ValueError("Active knowledge revision changed")
+    await _verify_knowledge(spec)
     target = path / f"{mode}.jsonl"
     if target.exists():
         raise FileExistsError(target)
@@ -270,16 +320,44 @@ async def automatic(
     if limit_rub is not None and (ledger is None or not math.isfinite(limit_rub)):
         raise ValueError("A spending limit requires a ledger and a finite amount")
     cap = budget.allowance(ledger, limit_rub) if ledger and limit_rub is not None else nullcontext()
-    with cap, pending.open("x") as output:
-        for case in dataset(spec["split"]):
+    cases = dataset(spec["split"])
+    checkpoint = _checkpoint(path, mode, spec)
+    if digest(path / "manual" / "corpus.jsonl") != spec["corpus"]:
+        raise ValueError("Reference corpus changed")
+    with cap, pending.open("r+b" if resume else "xb") as output:
+        start = 0
+        if resume:
+            if not checkpoint:
+                raise ValueError("Missing ledger")
+            start = checkpoint.verify(cases)
+            if processed is not None and processed != start:
+                raise ValueError("Progress changed after confirmation")
+            output.seek(0, os.SEEK_END)
+        elif checkpoint:
+            checkpoint.initialize()
+        for i in range(start, len(cases)):
+            case = cases[i]
+            if checkpoint:
+                checkpoint.start(i)
             result = await run_case(case, mode, spec["step_limit"], spec["prices"], variant=variant)
-            output.write(result.model_dump_json() + "\n")
+            if result.id != case.id:
+                raise ValueError("Unexpected result ID")
+            data = _line(result)
+            output.write(data)
             output.flush()
+            os.fsync(output.fileno())
+            if checkpoint:
+                if result.cost_rub is None or i + 1 == len(cases):
+                    await _verify_knowledge(spec)
+                checkpoint.complete(i, data)
             if settings.cloud_ledger_file and result.cost_rub is None:
                 raise ValueError("Missing usage or refused reservation. Run left incomplete")
-    revision, _ = await snapshot()
-    if revision != spec["knowledge"]:
-        raise ValueError("Knowledge base changed during a run. Discard this run.")
+    if not checkpoint:
+        await _verify_knowledge(spec)
+    if manifest(path) != spec or (path / "key.json").exists():
+        raise ValueError("Experiment changed during processing")
+    if checkpoint and checkpoint.verify(cases) != len(cases):
+        raise ValueError("Incomplete results cannot be published")
     if publish is None:
         pending.rename(target)
     else:

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import shutil
+import sqlite3
 from pathlib import Path
 
 from citizen_support.core.config import settings
@@ -52,6 +53,11 @@ def parse_args() -> argparse.Namespace:
             command.add_argument("mode", choices=["agent", "chat"])
             command.add_argument("--confirm-control", action="store_true")
             command.add_argument(
+                "--resume",
+                action="store_true",
+                help="Подтвердить продолжение dev без повторной обработки завершённых обращений",
+            )
+            command.add_argument(
                 "--limit-rub", type=float, help="Лимит расходов на запуск, обязателен для control"
             )
         elif name == "blind":
@@ -96,7 +102,9 @@ async def main() -> None:
                 not args.confirm_control or args.limit_rub is None
             ):
                 raise ValueError("Control requires --confirm-control and --limit-rub")
-            await automatic(path, args.mode, limit_rub=args.limit_rub)
+            if args.resume and (args.limit_rub is None or args.confirm_control):
+                raise ValueError("Use --resume only with dev and a new --limit-rub")
+            await automatic(path, args.mode, limit_rub=args.limit_rub, resume=args.resume)
         elif action == "blind":
             blind(path, list(dict.fromkeys(args.modes)))
         elif action == "report":
@@ -112,5 +120,5 @@ async def main() -> None:
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except (OSError, ValueError, budget.BudgetError) as error:
+    except (OSError, ValueError, sqlite3.Error, budget.BudgetError) as error:
         raise SystemExit(str(error)) from None

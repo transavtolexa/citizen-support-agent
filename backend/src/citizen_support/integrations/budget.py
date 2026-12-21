@@ -51,6 +51,13 @@ def allowance(path: Path, rubles: float) -> Iterator[None]:
         _cap.reset(token)
 
 
+def ensure_schema(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE IF NOT EXISTS charges (
+        id INTEGER PRIMARY KEY, model TEXT NOT NULL, started TEXT DEFAULT CURRENT_TIMESTAMP,
+        reserved INTEGER NOT NULL, actual INTEGER, prompt INTEGER, completion INTEGER,
+        elapsed_ms INTEGER)""")
+
+
 def reserve(path: Path, model: str, inputs: int = 1) -> int:
     if model == GPT and inputs == 1:
         ceiling = 135168 * RATES["prompt"] + MAX_OUTPUT * RATES["completion"]
@@ -59,10 +66,7 @@ def reserve(path: Path, model: str, inputs: int = 1) -> int:
     else:
         raise BudgetError("Нет надёжной оценки стоимости запроса")
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("""CREATE TABLE IF NOT EXISTS charges (
-            id INTEGER PRIMARY KEY, model TEXT NOT NULL, started TEXT DEFAULT CURRENT_TIMESTAMP,
-            reserved INTEGER NOT NULL, actual INTEGER, prompt INTEGER, completion INTEGER,
-            elapsed_ms INTEGER)""")
+        ensure_schema(db)
         db.execute("BEGIN IMMEDIATE")
         if _held(db) + ceiling > min(_cap.get(), LIMIT):
             raise BudgetError("Недостаточно бюджета для следующего запроса")

@@ -725,3 +725,177 @@ async def test_cli_control_audit_and_per_mode_budget(
     (path / "agent.partial").touch()
     with pytest.raises(ValueError, match="прерван"):
         protocol.check_control_budget(path, "chat", 3.12)
+
+
+def _interrupted_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, list[str]]:
+    from pydantic import SecretStr
+
+    from citizen_support.core.config import settings
+    from citizen_support.integrations import budget
+    from evaluation.schema import Result
+
+    ledger = tmp_path / "test-ledger.sqlite"
+    monkeypatch.setattr(settings, "cloud_ledger_file", ledger)
+    monkeypatch.setattr(settings, "llm_api_key", SecretStr("fixture"))
+    monkeypatch.setattr(settings, "embedding_api_key", SecretStr("fixture"))
+    monkeypatch.setattr(settings, "llm_model", budget.GPT)
+    monkeypatch.setattr(settings, "embedding_model", budget.QWEN)
+    calls = []
+
+    async def fake(case, *args, **kwargs):
+        calls.append(case.id)
+        ticket = budget.reserve(ledger, budget.GPT)
+        if len(calls) == 1:
+            # Unknown usage: reserve the whole ticket, never settle it to zero.
+            return Result(id=case.id, turns=[], error="CloudError", usage={"llm_calls": 1})
+        budget.settle(ledger, ticket, 50, 5, 500)
+        return Result(id=case.id, turns=[], error="TimeoutError", cost_rub=0.001)
+
+    monkeypatch.setattr(protocol, "run_case", fake)
+    return ledger, calls
+
+
+def test_browser_resume_requires_fresh_consent_for_the_verified_prefix(
+    coordinator: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from citizen_support.integrations import budget
+
+    ledger, calls = _interrupted_provider(tmp_path, monkeypatch)
+    assert coordinator.post("runs", json={"name": "paused", "split": "dev"}).is_success
+    url = "runs/paused/auto"
+
+    def settled():
+        for _ in range(100):
+            row = coordinator.get(url).json()["modes"]["chat"]
+            if row["status"] != "running":
+                return row
+            time.sleep(0.02)
+        pytest.fail("fixture job did not stop")
+
+    launch = dict(mode="chat", confirmed=True, limit_rub=4)
+    assert coordinator.post(url, json=launch).status_code == 202
+    status = settled()
+    assert status["status"] == "incomplete" and status["resumable"] and status["processed"] == 1
+    assert status["estimate_rub"] == 0.06 and status["metrics"] is None
+    assert coordinator.get("runs/paused/export/chat.jsonl").status_code == 404
+    held = budget.held(ledger)
+    assert held > 0 and calls == ["c-0"]
+    for change in (
+        {},
+        {"resume": True},
+        {"resume": True, "processed": 2},
+        {"resume": True, "processed": 1, "limit_rub": 80},
+    ):
+        assert coordinator.post(url, json=launch | change).status_code == 409
+    resume = launch | dict(resume=True, processed=1)
+    assert coordinator.post(url, json=resume | dict(confirmed=False)).status_code == 422
+    assert coordinator.post(url, json=resume).status_code == 202
+    result = settled()
+    assert result["status"] == "done" and result["processed"] == 2
+    assert result["metrics"]["errors"] == 2 and result["metrics"]["cost_rub"] is None
+    assert coordinator.post(url, json=resume).status_code == 409
+    assert calls == ["c-0", "c-1"] and budget.held(ledger) > held
+    records = store.jsonl(store.name_path("paused") / "chat.jsonl")
+    assert [r["error"] for r in records] == ["CloudError", "TimeoutError"]
+
+
+async def test_cli_resume_rejects_modified_partial_order_or_reservations(
+    coordinator: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+    import sys
+    from contextlib import closing
+
+    from citizen_support.core.config import settings
+    from citizen_support.integrations import budget
+    from evaluation import __main__ as cli
+
+    ledger, calls = _interrupted_provider(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["evaluation", "prepare", "interrupted"])
+    await cli.main()
+    path = protocol.directory("interrupted")
+    args = ["evaluation", "auto", "interrupted", "chat"]
+    monkeypatch.setattr(sys, "argv", args)
+    with pytest.raises(ValueError, match="reservation"):
+        await cli.main()
+    with pytest.raises(FileExistsError):
+        await cli.main()
+    monkeypatch.setattr(sys, "argv", args + ["--resume"])
+    with pytest.raises(ValueError, match="limit-rub"):
+        await cli.main()
+    monkeypatch.setattr(sys, "argv", args + ["--resume", "--limit-rub", "5"])
+    pending = path / "chat.partial"
+    saved = pending.read_bytes()
+    for data in (saved[:-1], saved + saved, saved.replace(b"CloudError", b"WrongError")):
+        pending.write_bytes(data)
+        with pytest.raises(ValueError, match="checkpoint"):
+            await cli.main()
+    pending.write_bytes(saved)
+    with monkeypatch.context() as patch:
+        items = dataset.dataset("dev")
+        patch.setattr(protocol, "dataset", lambda _: items[::-1])
+        with pytest.raises(ValueError, match="order"):
+            await cli.main()
+    for rev in ("changed", "v1"):
+        with monkeypatch.context() as patch:
+            patch.setattr(protocol, "snapshot", AsyncMock(return_value=(rev, [])))
+            with pytest.raises(ValueError, match="revision"):
+                await cli.main()
+    with monkeypatch.context() as patch:
+        patch.setattr(budget, "TARIFFS", (1.0, 2.0, 3.0))
+        with pytest.raises(ValueError, match="Rates"):
+            await cli.main()
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "cloud_ledger_file", tmp_path / "other.sqlite")
+        with pytest.raises(ValueError, match="checkpoint"):
+            await cli.main()
+    with monkeypatch.context() as patch:
+        patch.setattr(protocol, "fingerprint", lambda: "new")
+        with pytest.raises(ValueError, match="configuration"):
+            await cli.main()
+    with closing(sqlite3.connect(ledger)) as db:
+        with db:
+            db.execute("UPDATE charges SET reserved=reserved-1")
+        with pytest.raises(ValueError, match="checkpoint"):
+            await cli.main()
+        with db:
+            db.execute("UPDATE charges SET reserved=reserved+1")
+    assert calls == ["c-0"] and not (path / "chat.jsonl").exists()
+    await cli.main()
+    assert calls == ["c-0", "c-1"] and (path / "chat.jsonl").read_bytes().startswith(saved)
+
+
+async def test_resume_never_replays_an_inflight_attempt_or_control_run(
+    coordinator: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    _interrupted_provider(tmp_path, monkeypatch)
+    assert coordinator.post("runs", json={"name": "busy", "split": "dev"}).is_success
+    assert coordinator.post("runs", json={"name": "closed", "split": "control"}).is_success
+    path = store.name_path("busy")
+    entered = asyncio.Event()
+    calls = []
+
+    async def wait(case, *args, **kwargs):
+        calls.append(case.id)
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(protocol, "run_case", wait)
+    job = asyncio.create_task(protocol.automatic(path, "chat"))
+    await asyncio.wait_for(entered.wait(), timeout=3)
+    with pytest.raises(BlockingIOError):
+        await protocol.automatic(path, "chat", resume=True, limit_rub=4)
+    job.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await job
+    with pytest.raises(ValueError, match="checkpoint"):
+        await protocol.automatic(path, "chat", resume=True, limit_rub=4)
+    with pytest.raises(ValueError, match="dev"):
+        await protocol.automatic(store.name_path("closed"), "chat", resume=True, limit_rub=4)
+    assert calls == ["c-0"] and not (path / "chat.jsonl").exists()

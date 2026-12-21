@@ -3,6 +3,7 @@
 import asyncio
 import csv
 import io
+import sqlite3
 from pathlib import Path
 from typing import Annotated, BinaryIO
 
@@ -31,6 +32,8 @@ class Launch(Input):
     mode: System
     confirmed: StrictBool
     limit_rub: float = Field(ge=3, le=budget.LIMIT / budget.NANO, allow_inf_nan=False)
+    resume: StrictBool = False
+    processed: int | None = Field(default=None, ge=1)
 
 
 def _mode(path: Path, mode: System, total: int, *, show_metrics: bool) -> Data:
@@ -38,6 +41,7 @@ def _mode(path: Path, mode: System, total: int, *, show_metrics: bool) -> Data:
     partial = path / f"{mode}.partial"
     metrics = None
     count = 0
+    resumable = False
     if final.is_file():
         state = "done"
         count = total
@@ -58,11 +62,17 @@ def _mode(path: Path, mode: System, total: int, *, show_metrics: bool) -> Data:
             except FileNotFoundError:
                 # The worker just atomically published the result. Refresh on the next poll.
                 state = "running"
+            if state == "incomplete":
+                try:
+                    resumable = protocol.resume_point(path, mode) == count
+                except (OSError, ValueError, sqlite3.Error):
+                    pass
     return dict(
         status=state,
         processed=count,
         total=total,
-        estimate_rub=protocol.estimate(mode, total),
+        resumable=resumable,
+        estimate_rub=protocol.estimate(mode, total - count if resumable else total),
         metrics=metrics,
     )
 
@@ -117,7 +127,14 @@ def _publish(pending: Path, target: Path) -> None:
 
 async def _run(path: Path, body: Launch, lock: BinaryIO) -> None:
     try:
-        await protocol.automatic(path, body.mode, limit_rub=body.limit_rub, publish=_publish)
+        await protocol.automatic(
+            path,
+            body.mode,
+            limit_rub=body.limit_rub,
+            resume=body.resume,
+            processed=body.processed,
+            publish=_publish,
+        )
         log.info("experiment_finished", mode=body.mode)
     except Exception as exc:
         # Never include provider responses, credentials or evaluation contents in logs.
@@ -145,7 +162,11 @@ async def launch(path: RunPath, body: Launch) -> Data:
         ledger = settings.cloud_ledger_file
         if not state["enabled"] or ledger is None:
             raise HTTPException(409, state["reason"])
-        if mode["status"] != "ready" or body.limit_rub > state["remaining_rub"]:
+        if body.resume and (not mode["resumable"] or mode["processed"] != body.processed):
+            raise HTTPException(409, "Продолжение недоступно. Проверьте состояние запуска.")
+        if (
+            not body.resume and (mode["status"] != "ready" or body.processed is not None)
+        ) or body.limit_rub > state["remaining_rub"]:
             raise HTTPException(409, "Нельзя повторить запуск или превысить остаток")
         try:
             protocol.check_control_budget(path, body.mode, body.limit_rub)
