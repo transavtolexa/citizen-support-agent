@@ -13,7 +13,12 @@ from evaluation.dataset import dataset
 from evaluation.experiments.protocol import manifest
 from evaluation.experiments.review import read_results
 from evaluation.metrics.scoring import classification, interval, ranking
-from evaluation.schema import Case, Mode, Result
+from evaluation.schema import Case, Goal, Mode, Prediction, Result
+
+
+def _route(item: Goal | Prediction) -> tuple[str, str, str | None, str, str]:
+    """Keep attributes paired, even if a compound answer reorders the tasks."""
+    return item.category, item.subcategory, item.recipient, item.priority, item.decision
 
 
 def preview(cases: Sequence[Case], results: dict[str, Result], mode: Mode) -> dict[str, Any]:
@@ -37,15 +42,24 @@ def preview(cases: Sequence[Case], results: dict[str, Result], mode: Mode) -> di
         hits.update(truth & got)
         totals["accuracy"] += truth == got
         totals["task_count_accuracy"] += len(first) == len(goals)
+        if len(goals) > 1:
+            totals["compound"] += 1
+            totals["compound_count"] += len(first) == len(goals)
+        totals["routing_tuple_accuracy"] += Counter(map(_route, last)) == Counter(
+            map(_route, goals)
+        )
         totals["topic_accuracy"] += Counter(t.subcategory for t in last) == Counter(
             t.subcategory for t in goals
         )
         totals["decision_accuracy"] += Counter(t.decision for t in last) == Counter(
             t.decision for t in goals
         )
-        totals["priority_accuracy"] += max(
-            (p.priority for p in last), key=PRIORITIES.index, default=None
-        ) == max((g.priority for g in goals), key=PRIORITIES.index)
+        expected_priority = max((g.priority for g in goals), key=PRIORITIES.index)
+        priority = max((p.priority for p in last), key=PRIORITIES.index, default=None)
+        totals["priority_accuracy"] += priority == expected_priority
+        if expected_priority == "URGENT":
+            totals["urgent"] += 1
+            totals["missed_urgent"] += priority != expected_priority
         totals["recipient_accuracy"] += Counter(t.recipient for t in last) == Counter(
             t.recipient for t in goals
         )
@@ -61,12 +75,16 @@ def preview(cases: Sequence[Case], results: dict[str, Result], mode: Mode) -> di
         totals["timely"] += bool(due) and due <= Counter(transfers.values())
         totals["handoffs"] += bool(transfers)
         totals["extra_handoffs"] += bool(transfers) and not due
-        totals["automation"] += (
+        automatic = (
             not row.error
             and not transfers
             and len(goals) == len(last) == len(ids)
             and all(p.decision in {"ANSWER", "OUT_OF_SCOPE"} for p in last)
         )
+        totals["automation"] += automatic
+        if case.group != "unrelated":
+            totals["related"] += 1
+            totals["auto_related"] += automatic
         totals["errors"] += bool(row.error)
         if row.turns and not row.error:
             times.append(sum(t.seconds for t in row.turns))
@@ -85,18 +103,30 @@ def preview(cases: Sequence[Case], results: dict[str, Result], mode: Mode) -> di
         "priority_accuracy",
         "recipient_accuracy",
         "decision_accuracy",
+        "routing_tuple_accuracy",
         "automation",
     )
+    conditional = {
+        "compound_count_accuracy": (totals["compound_count"], totals["compound"]),
+        "missed_urgent": (totals["missed_urgent"], totals["urgent"]),
+        "mandatory_recall": (totals["timely"], totals["required"]),
+        "unnecessary_escalations": (totals["extra_handoffs"], totals["handoffs"]),
+        "automation_in_scope": (totals["auto_related"], totals["related"]),
+    }
     return {
         "n": n,
         **classification(expected, predicted, hits),
         **{name: totals[name] / n for name in indicators},
-        "intervals_95": {name: interval(totals[name], n) for name in indicators},
-        "mandatory_recall": totals["timely"] / totals["required"] if totals["required"] else None,
+        **{name: hits / count if count else None for name, (hits, count) in conditional.items()},
+        "intervals_95": {
+            **{name: interval(totals[name], n) for name in indicators},
+            **{name: interval(*counts) for name, counts in conditional.items()},
+        },
+        "compound_total": totals["compound"],
+        "urgent_total": totals["urgent"],
+        "in_scope_total": totals["related"],
         "mandatory_total": totals["required"],
-        "unnecessary_escalations": totals["extra_handoffs"] / totals["handoffs"]
-        if totals["handoffs"]
-        else None,
+        "missed_escalations": totals["required"] - totals["timely"],
         "extra_handoffs": totals["extra_handoffs"],
         "handoffs": totals["handoffs"],
         "errors": totals["errors"],
@@ -108,6 +138,7 @@ def preview(cases: Sequence[Case], results: dict[str, Result], mode: Mode) -> di
         "single_retrieval_n": len(ranks) if mode == "agent" else None,
         "single_recall_at_5": mean(r[0] for r in ranks) if ranks else None,
         "single_mrr": mean(r[1] for r in ranks) if ranks else None,
+        "single_precision_at_5": mean(r[2] for r in ranks) if ranks else None,
         "correct_automation": None,
         "answer_accuracy": None,
     }

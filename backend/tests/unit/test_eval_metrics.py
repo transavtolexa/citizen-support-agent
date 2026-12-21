@@ -165,6 +165,39 @@ def test_preview_never_invents_judgments_or_drops_a_missing_appeal():
         preview([SINGLE], {}, "manual")
 
 
+def test_preview_preserves_task_attributes_and_does_not_infer_semantic_alignment():
+    from evaluation.metrics.preliminary import preview
+
+    incident = P.model_copy(
+        update={
+            "task_id": 8,
+            "category": HANDOFF.category,
+            "subcategory": HANDOFF.subcategory,
+            "priority": HANDOFF.priority,
+            "recipient": HANDOFF.recipient,
+            "decision": HANDOFF.decision,
+            "escalation_reason": HANDOFF.escalation_reason,
+        }
+    )
+    correct = preview([MULTI], {"b": outcome(MULTI, P, incident)}, "agent")
+    assert correct["routing_tuple_accuracy"] == correct["compound_count_accuracy"] == 1
+    assert correct["missed_urgent"] == correct["missed_escalations"] == 0
+    assert correct["single_precision_at_5"] is None
+    exchanged = outcome(
+        MULTI,
+        P.model_copy(update={"recipient": HANDOFF.recipient}),
+        incident.model_copy(update={"recipient": GOAL.recipient}),
+    )
+    wrong = preview([MULTI], {"b": exchanged}, "chat")
+    assert wrong["recipient_accuracy"] == 1 and wrong["routing_tuple_accuracy"] == 0
+    assert wrong["correct_automation"] is None and wrong["intervals_95"]["missed_urgent"] is None
+    missing = preview([MULTI, SINGLE], {"a": outcome(SINGLE, P)}, "agent")
+    assert missing["compound_total"] == missing["urgent_total"] == missing["missed_urgent"] == 1
+    assert missing["compound_count_accuracy"] == 0
+    assert missing["single_precision_at_5"] == 1 / 5
+    assert missing["automation_in_scope"] == 0.5
+
+
 def test_processing_time_labor_and_incident_priority_are_separate():
     solved = outcome(SINGLE, P)
     solved.turns.append(solved.turns[0])
@@ -216,6 +249,7 @@ def test_development_exports_are_aggregate_only_and_refuse_holdout(tmp_path, mon
     benchmark.export([trial], output)
     csv = (output / "development.csv").read_text()
     assert "correct_automation" in csv and SINGLE.prompt not in csv and P.reply not in csv
+    assert "accuracy_95_low" in csv and "mandatory_recall_95_high" in csv
     assert ElementTree.parse(output / "development.svg").getroot().tag.endswith("svg")
     with pytest.raises(FileExistsError):
         benchmark.export([trial], output)

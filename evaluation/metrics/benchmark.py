@@ -26,18 +26,27 @@ COLUMNS = [
     "accuracy",
     "macro_f1",
     "task_count_accuracy",
+    "compound_count_accuracy",
+    "compound_total",
     "topic_accuracy",
     "priority_accuracy",
+    "missed_urgent",
+    "urgent_total",
     "recipient_accuracy",
     "decision_accuracy",
+    "routing_tuple_accuracy",
     "mandatory_recall",
     "mandatory_total",
+    "missed_escalations",
     "handoffs",
     "extra_handoffs",
     "unnecessary_escalations",
     "automation",
+    "automation_in_scope",
+    "in_scope_total",
     "single_retrieval_n",
     "single_recall_at_5",
+    "single_precision_at_5",
     "single_mrr",
     "errors",
     "timed",
@@ -112,6 +121,11 @@ def summarize(runs: Sequence[Path]) -> list[Row]:
                     micro_precision=metrics["micro_precision"]["value"],
                     micro_recall=metrics["micro_recall"]["value"],
                     **{k: metrics[k] for k in COLUMNS},
+                    **{
+                        f"{name}_95_{side}": bounds[i] if bounds else None
+                        for name, bounds in metrics["intervals_95"].items()
+                        for i, side in enumerate(("low", "high"))
+                    },
                     p95_seconds=durations[math.ceil(0.95 * len(durations)) - 1]
                     if durations
                     else None,
