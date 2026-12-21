@@ -94,6 +94,9 @@ def preview(cases: Sequence[Case], results: dict[str, Result], mode: Mode) -> di
         "intervals_95": {name: interval(totals[name], n) for name in indicators},
         "mandatory_recall": totals["timely"] / totals["required"] if totals["required"] else None,
         "mandatory_total": totals["required"],
+        "unnecessary_escalations": totals["extra_handoffs"] / totals["handoffs"]
+        if totals["handoffs"]
+        else None,
         "extra_handoffs": totals["extra_handoffs"],
         "handoffs": totals["handoffs"],
         "errors": totals["errors"],
@@ -101,6 +104,7 @@ def preview(cases: Sequence[Case], results: dict[str, Result], mode: Mode) -> di
         "mean_seconds": mean(times) if times else None,
         "median_seconds": median(times) if times else None,
         "cost_rub": sum(costs) if len(costs) == n else None,
+        "rub_per_appeal": mean(costs) if len(costs) == n else None,
         "single_retrieval_n": len(ranks) if mode == "agent" else None,
         "single_recall_at_5": mean(r[0] for r in ranks) if ranks else None,
         "single_mrr": mean(r[1] for r in ranks) if ranks else None,

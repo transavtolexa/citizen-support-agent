@@ -67,7 +67,7 @@ def score(
     predicted: Counter[str] = Counter()
     expected: Counter[str] = Counter()
     errors = []
-    useful_times, labor, costs = [], [], []
+    useful_times, durations, labor, costs = [], [], [], []
     retrieval = []
     for case in cases:
         row = results.get(case.id, Result(id=case.id, turns=[], error="missing"))
@@ -100,6 +100,8 @@ def score(
         counts["matched"] += len(paired)
         counts["extracted"] += len(ids)
         counts["errors"] += bool(row.error)
+        if row.turns and not row.error:
+            durations.append(sum(t.seconds for t in row.turns))
         ok = not row.error and bool(final)
         complete = ok and len(paired) == len(goals) == len(ids) and set(final) == ids
         counts["exact_tasks"] += complete
@@ -127,10 +129,20 @@ def score(
             counts["task_accuracy"] += bool(before and before.category == goal.first)
             counts["clear"] += bool(match and match.understandable)
             routed &= bool(after and after.recipient == goal.recipient)
-            valid = bool(match and after and match.correct and after.decision == goal.decision)
+            valid = bool(
+                match
+                and after
+                and match.correct
+                and match.complete is not False
+                and after.decision == goal.decision
+            )
             if goal.decision == "ESCALATE":
                 required += 1
-                timely &= bool(match and timeline.get(match.task_id) == 1 + len(goal.clarify))
+                transferred = bool(match and timeline.get(match.task_id) == 1 + len(goal.clarify))
+                timely &= transferred
+                if goal.priority == "URGENT":
+                    counts["incidents"] += 1
+                    counts["missed_incidents"] += not transferred
             if goal.decision == "ANSWER":
                 answers += 1
                 counts["expected_answers"] += 1
@@ -148,7 +160,6 @@ def score(
                 )
                 valid &= bool(
                     match
-                    and match.complete is not False
                     and match.supported
                     and after
                     and any(s.startswith("https://") for s in after.sources)
@@ -167,7 +178,7 @@ def score(
         counts["answers"] += bool(answers)
         counts["good_answers"] += bool(answers and good_answers)
         counts["auto"] += auto
-        successful = auto and correct and not required
+        successful = auto and correct and not required and bool(review and review.solved)
         counts["good_auto"] += successful
         if case.group != "unrelated":
             counts["related"] += 1
@@ -186,7 +197,7 @@ def score(
             labor.append(
                 (
                     sum(t.operator_seconds or 0 for t in row.turns)
-                    + (review.specialist_seconds or 0 if review else 0)
+                    + (review.specialist_seconds or 0 if review and timeline else 0)
                 )
                 / 60
             )
@@ -218,6 +229,7 @@ def score(
         "compound_task_recall": fraction(counts["compound_matched"], counts["compound_tasks"]),
         "priority_accuracy": fraction(counts["priority"], n),
         "missed_urgent": fraction(counts["missed_urgent"], counts["urgent"]),
+        "missed_incidents": fraction(counts["missed_incidents"], counts["incidents"]),
         "recipient_accuracy": fraction(counts["address"], n),
         "automation": fraction(counts["auto"], n),
         "correct_automation": fraction(counts["good_auto"], n),
@@ -232,6 +244,8 @@ def score(
         "solved": fraction(counts["solved"], n),
         "understandable": fraction(counts["clear"], counts["tasks"]),
         "first_useful_seconds": fraction(sum(useful_times), len(useful_times)),
+        "processing_seconds": fraction(sum(durations), len(durations)),
+        "without_duration": n - len(durations),
         "without_useful_response": n - len(useful_times),
         "operator_minutes": fraction(sum(labor), n) if len(labor) == n else None,
         "rub_per_appeal": fraction(sum(costs), n) if len(costs) == n and mode != "manual" else None,

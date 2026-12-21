@@ -162,3 +162,22 @@ def test_preview_never_invents_judgments_or_drops_a_missing_appeal():
     assert preview([SINGLE], {}, "chat")["mandatory_recall"] is None
     with pytest.raises(ValueError):
         preview([SINGLE], {}, "manual")
+
+
+def test_processing_time_labor_and_incident_priority_are_separate():
+    solved = outcome(SINGLE, P)
+    solved.turns.append(solved.turns[0])
+    review = R.model_copy(update={"solved": False, "specialist_seconds": 999})
+    report = score([SINGLE], {"a": solved}, {"a": review}, "chat")
+    assert report["correct_automation"]["value"] == 0 and report["automation"]["value"] == 1
+    assert report["first_useful_seconds"]["value"] == 3
+    assert report["processing_seconds"]["value"] == 6 and report["without_duration"] == 0
+    assert report["operator_minutes"]["value"] == 4 / 60
+
+    urgent = SINGLE.model_copy(update={"tasks": [HANDOFF]})
+    row = outcome(urgent, P.model_copy(update={"priority": "URGENT"}))
+    report = score([urgent], {"a": row}, {"a": R}, "agent")
+    assert report["missed_incidents"]["value"] == 1 and report["missed_urgent"]["value"] == 0
+
+    failed = score([SINGLE], {}, {}, "agent")
+    assert failed["processing_seconds"]["value"] is None and failed["without_duration"] == 1
