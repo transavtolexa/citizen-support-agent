@@ -247,3 +247,64 @@ test('ввод, просмотр и импорт синтетических на
   await expect(page.getByText('Записи импортированы')).toBeVisible()
   expect(actions).toEqual(['/api/research/usability', '/api/research/usability/import'])
 })
+
+test('после прерывания dev продолжение требует актуального согласия', async ({ page }) => {
+  const mode = {
+    status: 'incomplete',
+    processed: 4,
+    resumable: true,
+    total: 36,
+    estimate_rub: 3.2,
+    metrics: null,
+  }
+  const run = {
+    name: 'resume-test',
+    split: 'dev',
+    spec: {},
+    total: 36,
+    participants: [],
+    ready: [],
+    disputed: 0,
+    invalid_audits: 0,
+  }
+  const state = {
+    enabled: true,
+    reason: null,
+    price_date: '2026',
+    rates: [1, 2, 3],
+    remaining_rub: 12,
+    modes: { agent: mode, chat: { ...mode, resumable: false } },
+  }
+  const posted: unknown[] = []
+  await page.route('**/api/**', (r) => {
+    const req = r.request()
+    const path = new URL(req.url()).pathname
+    if (path === '/api/research/session')
+      return r.fulfill({ json: { role: 'coordinator', run: null, name: null } })
+    if (path === '/api/research/runs') return r.fulfill({ json: [run] })
+    expect(path).toBe('/api/research/runs/resume-test/auto')
+    if (req.method() === 'POST') {
+      posted.push(req.postDataJSON())
+      mode.status = 'running'
+    }
+    return r.fulfill({ json: state })
+  })
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto('/research')
+  await page.getByText('Автоматизация').click()
+  const resume = page.getByRole('button', { name: 'Продолжить' })
+  await expect(resume).toBeDisabled()
+  await page.getByLabel('Новый лимит на продолжение, ₽').fill('6')
+  await resume.click()
+  await expect(page.getByRole('dialog')).toContainText('Уже обработано 4 из 36')
+  await page.keyboard.press('Escape')
+  expect(posted).toHaveLength(0)
+  await resume.press('Enter')
+  const confirm = page.getByText('Подтверждаю продолжение')
+  await expect(confirm).toBeInViewport()
+  await confirm.click()
+  await expect(page.getByText('Выполняется')).toBeVisible()
+  expect(posted).toEqual([
+    { mode: 'agent', resume: true, processed: 4, limit_rub: 6, confirmed: true },
+  ])
+})

@@ -66,7 +66,9 @@ test('платный запрос возможен только после вв�
   renderApp('/research')
   const a = userEvent.setup()
   await a.click(await screen.findByText('Автоматизация'))
-  const card = within((await screen.findByText('Обычный чат')).closest('section')!)
+  const card = within(
+    (await screen.findByRole('heading', { name: 'Обычный чат' })).closest('section')!,
+  )
   const launch = card.getByText('Запустить')
   const limit = card.getByLabelText('Лимит на запуск, ₽')
   expect(launch).toBeDisabled()
@@ -101,4 +103,99 @@ test('итоговый отчёт отличает ноль от отсутст�
   expect(await screen.findByText('—')).toBeVisible()
   expect(screen.getByText(/0\s*%/)).toBeVisible()
   expect(screen.getByText('n = 2')).toBeVisible()
+})
+
+function interrupted(split: 'dev' | 'control', remaining_rub = 80) {
+  const chat = {
+    status: 'incomplete',
+    resumable: true,
+    processed: 4,
+    total: 36,
+    estimate_rub: 2,
+    metrics: split === 'control' ? { accuracy: 0.5 } : null,
+  }
+  const status = {
+    enabled: true,
+    reason: null,
+    price_date: '2026',
+    rates: [1, 2, 3],
+    remaining_rub,
+    modes: { chat, agent: { ...chat, estimate_rub: 5, resumable: false } },
+  }
+  const calls: unknown[] = []
+  server.use(
+    http.get(base + '/session', () => HttpResponse.json(user)),
+    http.get(base + '/runs', () => HttpResponse.json([{ ...trial, split, spec: { demo: false } }])),
+    http.get(base + '/runs/pilot/auto', () => HttpResponse.json(status)),
+    http.post(base + '/runs/pilot/auto', async ({ request }) => {
+      calls.push(await request.json())
+      return HttpResponse.json({
+        ...status,
+        modes: { ...status.modes, chat: { ...chat, status: 'running' } },
+      })
+    }),
+  )
+  renderApp('/research')
+  return { calls, a: userEvent.setup() }
+}
+
+test('обработанные обращения не запускаются повторно, продолжение требует нового лимита и согласия', async () => {
+  const { a, calls } = interrupted('dev', 100)
+  await a.click(await screen.findByText('Автоматизация'))
+  const card = within(
+    (await screen.findByRole('heading', { name: 'Обычный чат' })).closest('section')!,
+  )
+  const limit = card.getByLabelText('Новый лимит на продолжение, ₽')
+  const resume = card.getByText('Продолжить')
+  expect(resume).toBeDisabled()
+  await a.type(limit, '81')
+  expect(resume).toBeDisabled()
+  await a.clear(limit)
+  await a.type(limit, '6')
+  await a.click(resume)
+  const dialog = screen.getByRole('dialog')
+  expect(dialog).toHaveTextContent('Уже обработано 4 из 36')
+  expect(dialog).toHaveTextContent('Предыдущий резерв сохраняется')
+  await a.click(screen.getByText('Отмена'))
+  expect(calls).toHaveLength(0)
+  expect(screen.getAllByText('Продолжить')).toHaveLength(1)
+  await a.click(resume)
+  await a.click(screen.getByText('Подтверждаю продолжение'))
+  expect(await screen.findByText('Выполняется')).toBeVisible()
+  expect(calls).toEqual([
+    { mode: 'chat', confirmed: true, resume: true, processed: 4, limit_rub: 6 },
+  ])
+})
+
+test('на контроле до отчёта запрещены продолжение, предварительные показатели и выгрузка CSV', async () => {
+  const { a, calls } = interrupted('control')
+  await a.click(await screen.findByText('Автоматизация'))
+  expect(await screen.findByText(/Метрики контрольной выборки/)).toBeVisible()
+  expect(screen.queryByText('Продолжить')).toBeNull()
+  expect(screen.queryByText('Предварительные автоматические метрики')).toBeNull()
+  expect(screen.queryByText('Таблица CSV')).toBeNull()
+  expect(calls).toHaveLength(0)
+})
+
+test('для контроля остаток должен покрывать оба оставшихся режима и резерв', async () => {
+  const fresh = { status: 'ready', processed: 0, total: 300, estimate_rub: 25, metrics: null }
+  const status = {
+    enabled: true,
+    reason: null,
+    price_date: '2026',
+    rates: [1, 2, 3],
+    remaining_rub: 52,
+    modes: { chat: fresh, agent: fresh },
+  }
+  server.use(
+    http.get(base + '/session', () => HttpResponse.json(user)),
+    http.get(base + '/runs', () =>
+      HttpResponse.json([{ ...trial, split: 'control', spec: { demo: false } }]),
+    ),
+    http.get(base + '/runs/pilot/auto', () => HttpResponse.json(status)),
+  )
+  renderApp('/research')
+  await userEvent.setup().click(await screen.findByText('Автоматизация'))
+  expect(await screen.findByText(/требуется не менее 53 ₽/)).toBeVisible()
+  for (const field of screen.getAllByLabelText('Лимит на запуск, ₽')) expect(field).toBeDisabled()
 })

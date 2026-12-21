@@ -21,6 +21,7 @@ type AutomaticRun = {
     AutoMode,
     {
       status: 'ready' | 'running' | 'done' | 'incomplete'
+      resumable?: boolean
       processed: number
       total: number
       estimate_rub: number
@@ -165,51 +166,74 @@ function Comparison({ data }: { data: Partial<Record<Mode, SetOfMetrics>> }) {
     </div>
   )
 }
-function Launch({ state, run, mode }: { state: AutomaticRun; run: Run; mode: AutoMode }) {
+const resumeNotice =
+  'Обработанные обращения, включая ошибки, не повторяются. Предыдущий резерв сохраняется, лимит действует на продолжение.'
+
+function Launch({
+  state,
+  run,
+  mode,
+  canSpend,
+}: {
+  state: AutomaticRun
+  run: Run
+  mode: AutoMode
+  canSpend: boolean
+}) {
   const [cap, setCap] = useState('')
   const item = state.modes[mode]
   const client = useQueryClient()
+  const resume = run.split === 'dev' && item.status === 'incomplete' && item.resumable === true
   const send = useMutation({
     mutationFn: () =>
-      post<AutomaticRun>(runPath(run) + '/auto', { mode, confirmed: true, limit_rub: Number(cap) }),
+      post<AutomaticRun>(runPath(run) + '/auto', {
+        mode,
+        confirmed: true,
+        limit_rub: Number(cap),
+        ...(resume ? { resume: true, processed: item.processed } : {}),
+      }),
+    onError: () => client.invalidateQueries({ queryKey: ['auto', run.name] }),
     onSuccess: (data) => {
       client.setQueryData(['auto', run.name], data)
       setCap('')
     },
   })
   const enabled =
-    state.enabled &&
-    item.status === 'ready' &&
+    canSpend &&
+    (item.status === 'ready' || resume) &&
     !Object.values(state.modes).some((m) => m.status === 'running')
   const minimum = run.split === 'control' ? item.estimate_rub + 3 : 3
-  const valid = Number(cap) >= minimum && Number(cap) <= state.remaining_rub
+  const maximum = Math.min(state.remaining_rub, 80)
+  const valid = Number(cap) >= minimum && Number(cap) <= maximum
   return (
     <section className="lab-card lab-stack">
       <div className="lab-row">
         <h2 className="grow">{modes[mode]}</h2>
         <span className="tag">
-          {item.status === 'ready' && !state.enabled ? 'Недоступно' : states[item.status]}
+          {item.status === 'ready' && !canSpend ? 'Недоступно' : states[item.status]}
         </span>
       </div>
       <Completion done={item.processed} total={item.total} />
       <p>
-        Оценка стоимости — <b>{money(item.estimate_rub)}</b>
+        {resume ? 'Оценка оставшихся расходов' : 'Оценка стоимости'} —{' '}
+        <b>{money(item.estimate_rub)}</b>
       </p>
       {item.status === 'incomplete' && (
         <div className="lab-warning" role="status">
-          Запуск прерван. Для повтора создайте новый эксперимент с другим именем. Частичные
-          результаты в отчёт не войдут.
+          {resume
+            ? resumeNotice
+            : 'Запуск прерван. Для повтора создайте новый эксперимент с другим именем. Частичные результаты в отчёт не войдут.'}
         </div>
       )}
-      {item.status === 'ready' && (
+      {(item.status === 'ready' || resume) && (
         <>
           <label>
-            Лимит на запуск, ₽
+            {resume ? 'Новый лимит на продолжение, ₽' : 'Лимит на запуск, ₽'}
             <input
               type="number"
               placeholder={'От ' + money(minimum)}
               min={minimum}
-              max={state.remaining_rub}
+              max={maximum}
               step="any"
               value={cap}
               onChange={(e) => setCap(e.target.value)}
@@ -218,14 +242,17 @@ function Launch({ state, run, mode }: { state: AutomaticRun; run: Run; mode: Aut
           </label>
           {cap &&
             (!valid ? (
-              <small>Введите сумму от {money(minimum)} в пределах остатка.</small>
+              <small>
+                Введите сумму от {money(minimum)} до {money(maximum)}.
+              </small>
             ) : (
               Number(cap) < item.estimate_rub && (
                 <small>Лимит ниже оценки. Эксперимент может прерваться.</small>
               )
             ))}
           <Confirm
-            title="Запустить платный эксперимент?"
+            key={[item.status, item.processed, item.estimate_rub, maximum, enabled].join(':')}
+            title={resume ? 'Продолжить платный эксперимент?' : 'Запустить платный эксперимент?'}
             description={
               'Cloud.ru · ' +
               modes[mode] +
@@ -233,16 +260,19 @@ function Launch({ state, run, mode }: { state: AutomaticRun; run: Run; mode: Aut
               money(item.estimate_rub) +
               '. Лимит — ' +
               money(Number(cap)) +
-              '. Подтвердите списание в пределах этого лимита.'
+              '. Подтвердите списание в пределах этого лимита.' +
+              (resume
+                ? ' Уже обработано ' + item.processed + ' из ' + item.total + '. ' + resumeNotice
+                : '')
             }
-            confirm="Подтверждаю запуск"
+            confirm={resume ? 'Подтверждаю продолжение' : 'Подтверждаю запуск'}
             onConfirm={() => {
               if (enabled && valid && !send.isPending) send.mutate()
             }}
           >
             <Button variant="primary" disabled={!enabled || !valid || send.isPending}>
               <Play />
-              Запустить
+              {resume ? 'Продолжить' : 'Запустить'}
             </Button>
           </Confirm>
         </>
@@ -267,12 +297,20 @@ export function Automatic({ run }: { run: Run }) {
       <Loading />
     )
   const { chat, agent } = state.modes
+  const control = run.split === 'control'
+  const hideMetrics = control && !run.ready.includes('report')
+  const needed = Object.values(state.modes).reduce(
+    (sum, m) => sum + (m.status === 'done' ? 0 : m.estimate_rub),
+    3,
+  )
+  const canSpend = state.enabled && !query.error && (!control || state.remaining_rub >= needed)
   return (
     <>
       <div className="lab-card lab-stack">
         <h2>Бюджет Cloud.ru</h2>
         <p>
-          Доступно <b>{money(state.remaining_rub)}</b>. Каждый запуск требует подтверждения.
+          Доступно <b>{money(state.remaining_rub)}</b>. Каждый запуск требует подтверждения и лимита
+          от 3 до 80 ₽ в пределах остатка.
         </p>
         <small>
           Тарифы на {state.price_date}, ₽ за миллион токенов · ввод / вывод / эмбеддинги —{' '}
@@ -282,17 +320,33 @@ export function Automatic({ run }: { run: Run }) {
           Оценка стоимости предварительная, по выборке разработки. Запуск остановится, если не
           получится зарезервировать до 2,40 ₽ за вызов GPT.
         </p>
-        {run.split === 'control' && (
-          <small>Для контроля нужен лимит не ниже оценки плюс 3 ₽ на резервирование.</small>
+        {control && needed > 3 && (
+          <small>
+            Для контроля нужен лимит не ниже оценки режима плюс 3 ₽ на резервирование. Для всех
+            оставшихся режимов требуется не менее {money(needed)}.
+          </small>
+        )}
+        {hideMetrics && (
+          <p>
+            Метрики контрольной выборки и выгрузка CSV станут доступны после слепой проверки и
+            формирования отчёта.
+          </p>
         )}
         {state.reason && <div className="lab-warning">{state.reason}</div>}
         {query.error && <ErrorNote error={query.error} retry={() => query.refetch()} />}
       </div>
       <div className="lab-grid">
-        <Launch run={run} mode="chat" state={state} />
-        <Launch run={run} mode="agent" state={state} />
+        {(['chat', 'agent'] as const).map((mode) => (
+          <Launch
+            key={mode + state.modes[mode].status}
+            run={run}
+            mode={mode}
+            state={state}
+            canSpend={canSpend}
+          />
+        ))}
       </div>
-      {(chat.metrics || agent.metrics) && (
+      {!hideMetrics && (chat.metrics || agent.metrics) && (
         <section className="lab-card lab-stack">
           <h2>Предварительные автоматические метрики</h2>
           <small>Без экспертной проверки. Прочерк означает отсутствие данных.</small>
@@ -328,8 +382,8 @@ export function Report({ run }: { run: Run }) {
       <section className="lab-card lab-stack">
         <h2>Итоговый отчёт</h2>
         <p>
-          Завершите слепую проверку и сформируйте отчёт в разделе «Участники». Предварительные
-          метрики доступны в разделе «Автоматизация».
+          Завершите слепую проверку и сформируйте отчёт в разделе «Участники».
+          {run.split === 'dev' && ' Предварительные метрики доступны в разделе «Автоматизация».'}
         </p>
       </section>
     )
