@@ -1,0 +1,314 @@
+@layer components {
+  .research {
+    --pad: clamp(16px, 2.1vw, 28px);
+    overflow-wrap: anywhere;
+  }
+  .research main {
+    overflow: auto;
+    flex: 1;
+    min-height: 0;
+    scrollbar-gutter: stable;
+  }
+  .research :is(h1, h2, h3) {
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+  }
+  .research h1 {
+    font-size: clamp(23px, 3vw, 30px);
+  }
+  .research :is(h2, h3) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 20px;
+  }
+  .research h3 {
+    font-size: 17px;
+  }
+  .research h2 svg,
+  .research summary svg {
+    color: var(--blue);
+  }
+  .research p {
+    line-height: 1.6;
+    color: var(--subtitle);
+  }
+  .research .tag {
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    border-radius: 10px;
+    padding: 5px 10px;
+  }
+  .research .tag svg {
+    width: 16px;
+    height: 16px;
+  }
+  .research :is(input, textarea, select, button) {
+    max-width: 100%;
+  }
+  .research :is(input, textarea, select) {
+    width: 100%;
+    font-size: 15px;
+    color: var(--ink);
+    font-weight: 400;
+  }
+  .research :is(input, textarea, summary):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .research textarea {
+    resize: vertical;
+  }
+  .research label {
+    display: grid;
+    min-width: 0;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 560;
+  }
+  .research small {
+    font-weight: 400;
+  }
+  .research label.lab-check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 15px;
+  }
+  .research input:is([type='checkbox'], [type='radio']) {
+    width: 19px;
+    height: 19px;
+    flex-shrink: 0;
+    accent-color: var(--bright);
+  }
+  .research summary {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 550;
+    color: var(--blue);
+  }
+  .research summary::-webkit-details-marker {
+    display: none;
+  }
+  .research summary::after {
+    content: '';
+    flex-shrink: 0;
+    display: block;
+    width: 8px;
+    height: 8px;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: rotate(45deg);
+    margin: 0 6px 3px auto;
+  }
+  .research details[open] summary::after {
+    transform: rotate(225deg);
+    margin-bottom: -3px;
+  }
+  .research details[open] summary {
+    margin-bottom: 14px;
+  }
+  .research dl {
+    margin: 0;
+  }
+  .research dl > div {
+    display: grid;
+    grid-template-columns: minmax(100px, 25%) 1fr;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 14px;
+  }
+  .research dt {
+    color: var(--muted);
+  }
+  .research dd {
+    margin: 0;
+  }
+  .lab-center {
+    display: grid;
+    place-items: center;
+    min-height: 100%;
+    padding: 16px;
+  }
+  .lab-wrap {
+    max-width: 1150px;
+    margin: auto;
+    padding: clamp(20px, 4vw, 36px) var(--pad) 80px;
+  }
+  .lab-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+  }
+  .lab-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .lab-row > select {
+    width: auto;
+    max-width: min(100%, 290px);
+  }
+  .lab-row > .grow {
+    flex-basis: 190px;
+  }
+  form.lab-row,
+  .lab-row:has(> label) {
+    align-items: flex-end;
+  }
+  .lab-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .lab-card {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    box-shadow: var(--shade);
+    padding: var(--pad);
+    min-width: 0;
+  }
+  .lab-card .note {
+    margin: 0;
+  }
+  .lab-login {
+    max-width: 445px;
+    padding: clamp(20px, 4vw, 38px);
+    box-shadow: var(--lift);
+  }
+  .lab-symbol {
+    display: grid;
+    place-items: center;
+    width: 60px;
+    height: 60px;
+    background: var(--hero);
+    color: var(--blue);
+    border-radius: 18px;
+  }
+  .lab-symbol svg {
+    width: 30px;
+    height: 30px;
+  }
+  .lab-person {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px;
+  }
+  .lab-progress {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .lab-progress progress {
+    width: clamp(100px, 14vw, 200px);
+    height: 10px;
+    border: none;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--line);
+    accent-color: var(--bright);
+  }
+  .lab-progress progress::-webkit-progress-bar {
+    background: var(--line);
+  }
+  .lab-progress progress::-webkit-progress-value {
+    background: var(--bright);
+    border-radius: 10px;
+  }
+  .lab-tabs {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
+  .lab-tabs button {
+    font-weight: 550;
+    min-height: 42px;
+    padding: 9px 14px;
+    border-radius: 12px;
+    color: var(--muted);
+  }
+  .lab-tabs button:hover,
+  .lab-tabs button[aria-pressed='true'] {
+    background: var(--tint);
+    color: var(--blue);
+  }
+  .lab-table {
+    overflow: auto;
+  }
+  .lab-table table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 14px;
+    text-align: right;
+  }
+  .lab-table :is(td, th) {
+    padding: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .lab-table th {
+    text-align: left;
+    font-weight: 550;
+  }
+  .lab-table td {
+    white-space: nowrap;
+  }
+  .lab-table thead th {
+    background: var(--soft);
+    text-align: right;
+    color: var(--muted);
+  }
+  .lab-table thead th:first-child {
+    text-align: left;
+  }
+  .lab-table td small {
+    display: block;
+  }
+  .lab-callout,
+  .lab-warning {
+    padding: 16px 18px;
+    border-radius: 14px;
+    background: var(--soft);
+  }
+  .lab-warning {
+    color: var(--red);
+    background: var(--redbg);
+  }
+  @media (max-width: 760px) {
+    .lab-tag {
+      display: none !important;
+    }
+    .lab-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .lab-tabs {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+    }
+    .lab-tabs button {
+      justify-content: flex-start;
+      font-size: 14px;
+      padding: 7px;
+    }
+    .research .lab-row > label {
+      flex: 1 1 200px;
+    }
+    .research .btn {
+      min-height: 42px;
+    }
+    .research :is(input, select, textarea) {
+      font-size: 16px;
+    }
+    .lab-wrap {
+      padding-inline: 10px;
+    }
+  }
+}

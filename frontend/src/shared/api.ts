@@ -22,9 +22,9 @@ export function queryString(params: Record<string, string | number | undefined>)
   return query.size ? '?' + query.toString() : ''
 }
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
-  const timeout = AbortSignal.timeout(15000)
-  const response = await fetch(apiPrefix + path, {
+export async function fetchJson<T>(url: string, init: RequestInit, timeoutMs = 15000): Promise<T> {
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const response = await fetch(url, {
     ...init,
     credentials: 'same-origin',
     signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
@@ -41,7 +41,8 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   return response.json()
 }
 
-export const get = <T>(path: string, signal?: AbortSignal) => request<T>(path, { signal })
+export const get = <T>(path: string, signal?: AbortSignal) =>
+  fetchJson<T>(apiPrefix + path, { signal })
 
 export function command<T = { ok: true }>(
   path: string,
@@ -49,7 +50,7 @@ export function command<T = { ok: true }>(
   key: string = crypto.randomUUID(),
   method: 'POST' | 'PATCH' = 'POST',
 ) {
-  return request<T>(path, {
+  return fetchJson<T>(apiPrefix + path, {
     method,
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
     body: JSON.stringify(data),

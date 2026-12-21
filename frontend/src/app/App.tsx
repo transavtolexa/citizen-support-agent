@@ -1,5 +1,5 @@
 import { useLayoutEffect, lazy, Suspense } from 'react'
-import { Navigate, Route, Routes, useParams } from 'react-router'
+import { Navigate, Route, Routes, useMatch, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Chat } from '../features/chat/Chat'
 import { get } from '../shared/api'
@@ -9,6 +9,7 @@ import { ErrorNote, Loading } from '../shared/ui'
 import { useUpdates } from '../shared/live'
 import { useUI } from './store'
 
+const Research = lazy(() => import('../features/research/Research'))
 const Operator = lazy(() => import('../features/operator/Operator'))
 function Citizen({ session }: { session: Session }) {
   const { chatId } = useParams()
@@ -23,6 +24,17 @@ export function App() {
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
   }, [dark])
+  if (useMatch('/research'))
+    return (
+      <Suspense fallback={<Loading />}>
+        <Symbols />
+        <Research />
+      </Suspense>
+    )
+  return <Service />
+}
+
+function Service() {
   const session = useQuery({
     queryKey: ['session'],
     queryFn: () => get<Session>('/session'),
