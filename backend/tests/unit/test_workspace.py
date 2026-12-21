@@ -325,6 +325,9 @@ def test_research_blind_dispute_and_final_exports(coordinator: TestClient) -> No
         assert coordinator.get(export + file).is_success
     assert "retrieved" not in coordinator.get(export + "submissions.jsonl").text
     modes = {"modes": ["manual"]}
+    with store.launch_lock():
+        assert coordinator.post("runs/sample/blind", json=modes).status_code == 409
+        assert not (store.name_path("sample") / "key.json").exists()
     assert coordinator.post("runs/sample/blind", json=modes).is_success
     assert coordinator.post("runs/sample/blind", json=modes).status_code == 409
     assert coordinator.get(export + "key.json").status_code == 404

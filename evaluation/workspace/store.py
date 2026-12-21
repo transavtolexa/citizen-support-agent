@@ -1,5 +1,6 @@
 """Single-host research state. Accounts and sessions never enter experiment exports."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -10,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, BinaryIO, Literal
 
 from fastapi import Depends, HTTPException, Request, Response
 
@@ -57,6 +58,20 @@ class Identity:
 def token_hash(token: str) -> str:
     # Tokens are server-generated secrets with 256 random bits, never human passwords.
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def launch_lock() -> BinaryIO:
+    """Keep the set of results open until the paid worker publishes its file."""
+    handle = (ROOT / "launch.lock").open("a+b")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise HTTPException(409, "Дождитесь окончания запуска или формирования пакета") from None
+    except OSError:
+        handle.close()
+        raise
+    return handle
 
 
 @contextmanager

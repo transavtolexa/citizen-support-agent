@@ -2,7 +2,6 @@
 
 import asyncio
 import csv
-import fcntl
 import io
 from pathlib import Path
 from typing import Annotated, BinaryIO
@@ -140,9 +139,8 @@ async def shutdown() -> None:
 async def launch(path: RunPath, body: Launch) -> Data:
     if not body.confirmed:
         raise HTTPException(422, "Укажите лимит и подтвердите расход")
-    lock = (store.ROOT / "launch.lock").open("a+b")
+    lock = store.launch_lock()
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = await asyncio.to_thread(status, path)
         mode = state["modes"][body.mode]
         ledger = settings.cloud_ledger_file
@@ -160,9 +158,6 @@ async def launch(path: RunPath, body: Launch) -> Data:
         mode["status"] = "running"
         _jobs[path, body.mode] = asyncio.create_task(_run(path, body, lock, ledger))
         return state
-    except BlockingIOError:
-        lock.close()
-        raise HTTPException(409, "Уже идёт платный эксперимент") from None
     except BaseException:
         lock.close()
         raise

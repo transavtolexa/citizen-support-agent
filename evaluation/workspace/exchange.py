@@ -176,7 +176,7 @@ def seal(run: str, body: Stage) -> Data:
 @router.post("/blind")
 def blind(run: str, body: Modes) -> Data:
     path = name_path(run)
-    with connection(write=True) as db:
+    with store.launch_lock(), connection(write=True) as db:
         spec = verify(db, path)
         require_audit(path, spec)
         if (path / "key.json").exists():
