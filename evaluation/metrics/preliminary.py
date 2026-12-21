@@ -114,7 +114,10 @@ def preview(cases: Sequence[Case], results: dict[str, Result], mode: Mode) -> di
 
 
 def from_run(path: Path, mode: Mode) -> dict[str, Any]:
-    cases = dataset(manifest(path)["split"])
+    split = manifest(path)["split"]
+    if split == "control" and not (path / "report.json").is_file():
+        raise ValueError("Control remains blinded until report")
+    cases = dataset(split)
     return preview(cases, read_results(path, mode, {c.id for c in cases}), mode)
 
 
