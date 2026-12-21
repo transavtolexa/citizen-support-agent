@@ -182,3 +182,68 @@ for (const role of ['audit', 'review']) {
     await expect(page.getByText('Все задания выполнены')).toBeVisible()
   })
 }
+
+test('ввод, просмотр и импорт синтетических наблюдений на телефоне и компьютере', async ({
+  page,
+}, info) => {
+  let state = { observations: [] as object[], all: { n: 0 }, groups: {} }
+  const actions: string[] = []
+  await page.route('**/api/**', (r) => {
+    const req = r.request()
+    const path = new URL(req.url()).pathname
+    if (path === '/api/research/session')
+      return r.fulfill({ json: { role: 'coordinator', name: null, run: null } })
+    if (path === '/api/research/runs') return r.fulfill({ json: [] })
+    if (req.method() === 'POST') {
+      actions.push(path)
+      expect(req.headers()['x-research']).toBe('1')
+      if (path.endsWith('/import')) {
+        expect(req.postDataJSON().content).toContain('S-AD00FFFF')
+      } else {
+        const all = {
+          n: 1,
+          sessions: 1,
+          successes: 1,
+          success_rate: 1,
+          mean_seconds: 5,
+          mean_ease: null,
+          rated: 0,
+        }
+        state = { observations: [req.postDataJSON()], all, groups: { citizen: all, ask: all } }
+      }
+    }
+    return r.fulfill({ json: state })
+  })
+  await page.setViewportSize({ width: 320, height: 680 })
+  await page.goto('/research')
+  await page.getByRole('button', { name: 'Пользовательские испытания' }).press('Enter')
+  await expect(page.getByText('Пока нет записей.')).toBeVisible()
+  await fits(page)
+  await page.getByLabel('Роль участника').selectOption('citizen')
+  await page.getByLabel('Устройство').selectOption('mobile')
+  await page.getByLabel('Сценарий').selectOption('ask')
+  await page.getByLabel('Результат').selectOption('success')
+  await page.getByLabel('Время, с').fill('5')
+  await page.getByRole('checkbox').press('Space')
+  await page.getByText('Сохранить наблюдение').press('Enter')
+  await expect(page.getByLabel('Сценарий')).toBeFocused()
+  await page.getByText('Все наблюдения', { exact: false }).click()
+  await expect(page.getByRole('region', { name: 'Записи по сессиям' })).toBeVisible()
+  await fits(page)
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.locator('main').evaluate((el) => (el.scrollTop = 0))
+  await fits(page)
+  await page.screenshot({ path: info.outputPath('observations.png'), animations: 'disabled' })
+  await page.getByText('Импорт наблюдений').click()
+  await page.getByLabel('Файл CSV').setInputFiles({
+    name: 'sample.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      'session,role,device,task,outcome,seconds,ease\nS-AD00FFFF,citizen,mobile,ask,success,8,\n',
+    ),
+  })
+  await page.getByRole('checkbox').last().check()
+  await page.getByText('Загрузить наблюдения').click()
+  await expect(page.getByText('Записи импортированы')).toBeVisible()
+  expect(actions).toEqual(['/api/research/usability', '/api/research/usability/import'])
+})

@@ -16,6 +16,7 @@ import { Button, Confirm, ErrorNote, Loading } from '../../shared/ui'
 import { type Run, type Role, type Mode, runPath, roles, modes, read, post, prefix } from './api'
 import { Choice, Completion } from './common'
 import { Automatic, Report } from './Results'
+import { Usability } from './Usability'
 
 const versions: Record<string, string> = {
   created: 'Создан',
@@ -471,6 +472,23 @@ function Experiment({ run }: { run: Run }) {
 }
 
 export function Coordinator() {
+  const [usability, setUsability] = useState(false)
+  return (
+    <div className="lab-wrap lab-stack">
+      <nav className="lab-tabs lab-navigation" aria-label="Разделы координатора">
+        <button aria-pressed={!usability} onClick={() => setUsability(false)}>
+          Эксперименты
+        </button>
+        <button aria-pressed={usability} onClick={() => setUsability(true)}>
+          Пользовательские испытания
+        </button>
+      </nav>
+      {usability ? <Usability /> : <Experiments />}
+    </div>
+  )
+}
+
+function Experiments() {
   const [selection, select] = useState('')
   const [creating, create] = useState(false)
   const runs = useQuery({
@@ -482,7 +500,7 @@ export function Coordinator() {
   if (!runs.data)
     return runs.error ? <ErrorNote error={runs.error} retry={() => runs.refetch()} /> : <Loading />
   return (
-    <div className="lab-wrap lab-stack">
+    <>
       <div className="lab-row">
         <h1 className="grow">Эксперименты</h1>
         {current && !creating && (
@@ -524,6 +542,6 @@ export function Coordinator() {
       ) : (
         <Experiment key={current.name} run={current} />
       )}
-    </div>
+    </>
   )
 }

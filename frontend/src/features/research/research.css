@@ -229,6 +229,14 @@
     border-top: 1px solid var(--line);
     padding-top: 16px;
   }
+  .lab-tabs.lab-navigation {
+    border: 0;
+    padding: 0;
+  }
+  .lab-tabs.lab-navigation button[aria-pressed='true'] {
+    background: var(--paper);
+    box-shadow: var(--shade);
+  }
   .lab-tabs button {
     font-weight: 550;
     min-height: 42px;
@@ -319,7 +327,7 @@
     gap: 18px;
     align-items: start;
   }
-  .lab-work fieldset {
+  .research fieldset {
     padding: 0;
     border: 0;
     margin: 0;
