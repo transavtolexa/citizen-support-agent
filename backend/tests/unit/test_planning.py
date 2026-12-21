@@ -131,6 +131,28 @@ async def test_clear_procedure_does_not_need_extra_details(
     assert result.action == "search" and not result.question
 
 
+@pytest.mark.parametrize("text", ["Где найти налоговое уведомление?", "Где узнать свой ИНН?"])
+async def test_recover_exact_procedure_mislabelled_as_unsupported(monkeypatch, text):
+    [mistake] = local_plan(text, [])
+    mistake.category, mistake.subcategory, mistake.action = "OTHER", "UNCLEAR", "unsupported"
+    _mock_plan(monkeypatch, mistake)
+    [result] = await analyze(text, [], [], False)
+    assert result.action == "search" and result.category == local_plan(text, [])[0].category
+    for query, history in [(text + " А как со сроками?", []), (text, ["Предыдущая реплика"])]:
+        [unresolved] = await analyze(query, [], history, False)
+        assert unresolved.action == "unsupported"
+
+
+@pytest.mark.parametrize("action", ["operator", "incident", "individual", "blocked"])
+async def test_guide_match_never_overrides_protective_routing(monkeypatch, action):
+    text = "Где найти налоговое уведомление?"
+    [sensitive] = local_plan(text, [])
+    sensitive.action = action
+    _mock_plan(monkeypatch, sensitive)
+    [decision] = await analyze(text, [], [], False)
+    assert decision.action == action
+
+
 async def test_prevent_echo_without_guessing_an_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     text = "Хочу вернуть налог"
     [echo] = local_plan(text, [])

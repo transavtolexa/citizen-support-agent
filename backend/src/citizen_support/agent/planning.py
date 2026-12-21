@@ -3,6 +3,7 @@
 import json
 import re
 
+from citizen_support.agent.guides import guide_for
 from citizen_support.agent.policy import (
     DEADLINE,
     DOCUMENTS,
@@ -15,6 +16,7 @@ from citizen_support.agent.policy import (
     Plan,
     declines_operator,
     has_incident,
+    make_task,
     requests_operator,
 )
 from citizen_support.core.privacy import REDACTED, manipulation, mask
@@ -662,6 +664,19 @@ async def analyze(text: str, previous: list[Task], history: list[str], demo: boo
         if len(local) == len(response.intents) == 1:
             matches = local
         fallback = matches[0] if len(matches) == 1 else None
+        # A model can mark a supported procedure as out of scope. Restore only
+        # the route of an entire stand-alone guide, never skip source validation.
+        if (
+            item.action in ("unsupported", "outside")
+            and len(local) == len(response.intents) == 1
+            and not previous
+            and not history
+            and not item.region
+            and not item.continues
+            and local[0].action == "search"
+            and guide_for(text, make_task(local[0], 1))
+        ):
+            return local
         # A summary can omit the very distinction under review (e.g. age vs documents).
         if (
             fallback
