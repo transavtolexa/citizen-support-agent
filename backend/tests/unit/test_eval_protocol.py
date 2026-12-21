@@ -141,3 +141,17 @@ def test_manual_import_blinding_and_judgment_integrity(prepared: Path) -> None:
     (prepared / "agent.jsonl").write_text("")
     with pytest.raises(ValueError, match="changed"):
         review.report(prepared, ratings)
+
+
+def test_container_without_git_uses_image_revision(tmp_path, monkeypatch):
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(protocol.subprocess, "run", no_git)
+    monkeypatch.setattr(settings, "cloud_ledger_file", tmp_path / "ledger")
+    monkeypatch.setenv("APP_REVISION", "a" * 40)
+    path = tmp_path / "fixture"
+    protocol._package(path, "dev", dataset("dev"), "rev", [], None)
+    spec = protocol.manifest(path)
+    assert spec["git"] == "a" * 40
+    assert spec["max_attempts"] == 1 and spec["max_output_tokens"] == 2048

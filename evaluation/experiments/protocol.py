@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import re
 import secrets
 import subprocess
@@ -123,7 +124,14 @@ def _package(
     shuffled = list(cases)
     secrets.SystemRandom().shuffle(shuffled)
     write(packets / "questions.jsonl", ({"id": c.id, "user": c.prompt} for c in shuffled))
-    git = subprocess.run(["git", "rev-parse", "HEAD"], check=False, text=True, capture_output=True)
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], check=False, text=True, capture_output=True
+        ).stdout.strip()
+    except FileNotFoundError:
+        commit = ""
+    # Container images exclude the repository. The content digest remains authoritative.
+    commit = commit or os.environ.get("APP_REVISION", "")
     save(
         path / "run.json",
         {
@@ -131,7 +139,7 @@ def _package(
             "split": split,
             "dataset": digest(ROOT / f"{split}.jsonl"),
             "source": fingerprint(),
-            "git": git.stdout.strip(),
+            "git": commit if re.fullmatch(r"[a-f0-9]{7,64}", commit) else None,
             "knowledge": revision,
             "corpus": digest(packets / "corpus.jsonl"),
             "llm": settings.llm_model,
@@ -139,7 +147,8 @@ def _package(
             "step_limit": settings.job_timeout,
             "cloud_timeout": settings.cloud_timeout,
             "prices": prices,
-            "max_attempts": 3,
+            "max_attempts": 1 if settings.cloud_ledger_file else 3,
+            "max_output_tokens": 2048 if settings.cloud_ledger_file else 4096,
             "demo": settings.demo,
         },
     )
