@@ -112,6 +112,19 @@ def host_status() -> dict[str, float]:
     return host
 
 
+def sample_running(process: subprocess.Popen[str]) -> dict[str, dict[str, float]] | None:
+    try:
+        return resources()
+    except subprocess.CalledProcessError:
+        # Compose removes its one-shot driver just before the CLI itself exits.
+        # Docker stats can report EOF for that container during this interval.
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("Docker stats failed while load was active") from exc
+        return None
+
+
 def profile(name: str, label: str) -> None:
     guard()
     version = capture("git", "rev-parse", "HEAD")
@@ -172,12 +185,9 @@ def profile(name: str, label: str) -> None:
                     try:
                         process.wait(timeout=4)
                     except subprocess.TimeoutExpired:
-                        try:
-                            sample = resources()
-                        except subprocess.CalledProcessError:
-                            if process.poll() is not None:
-                                break
-                            raise
+                        sample = sample_running(process)
+                        if sample is None:
+                            break
                         host = host_status()
                         print(
                             json.dumps(

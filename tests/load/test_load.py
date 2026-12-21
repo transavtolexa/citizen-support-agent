@@ -1,6 +1,8 @@
 """Small checks that do not start a Docker stack or load application settings."""
 
+import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -42,6 +44,20 @@ def test_low_mac_memory_stops_profile(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(run, "capture", lambda *args: "System-wide memory free percentage: 9%")
     with pytest.raises(RuntimeError, match="headroom"):
         run.host_status()
+
+
+def test_stats_eof_at_compose_exit_is_benign_only_after_driver_exits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failure = subprocess.CalledProcessError(1, ["docker", "stats"])
+    monkeypatch.setattr(run, "resources", Mock(side_effect=failure))
+    process = Mock()
+    process.wait.return_value = 0
+    assert run.sample_running(process) is None
+    process.wait.assert_called_once_with(timeout=3)
+    process.wait.side_effect = subprocess.TimeoutExpired("compose", 3)
+    with pytest.raises(RuntimeError, match="while load was active"):
+        run.sample_running(process)
 
 
 @pytest.mark.asyncio
