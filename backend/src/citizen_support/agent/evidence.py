@@ -120,7 +120,8 @@ _DURATION = re.compile(
     re.I,
 )
 _START_EVENT = re.compile(
-    r"\b(?i:со? (?:дня|даты|момента)|от даты|после получения)\s+.+?(?=[.!?;](?:$|\s+[А-ЯЁ])|$)"
+    r"\b(?i:со? (?:дня|даты|момента)|от даты|после получения)\s+.+?"
+    r"(?=[.!?;](?:$|\s+[А-ЯЁ])|,? (?:и|а|но) \w+(?:ют|ут|ат|ят|ет|ит)(?:ся)?\b|$)"
 )
 _FORM_NUMBER = re.compile(r"\b3\s*[-‐‑–—]?\s*ндфл\b", re.I)
 _LINKED = re.compile(r"^При этом\b.{0,100}\b(?:необходимо|обязательно|следует|нужно)\b", re.I)
@@ -148,19 +149,24 @@ def _generic_declaration(text: str) -> str:
     )
 
 
+def _deadlines(text: str) -> set[tuple[str, str]]:
+    """Keep adjacent deadlines bound to their own starting events."""
+    normalized = _canonical(text)
+    spans = list(_DURATION.finditer(normalized))
+    result = set()
+    for index, span in enumerate(spans):
+        end = spans[index + 1].start() if index + 1 < len(spans) else len(normalized)
+        event = _START_EVENT.search(normalized, span.end(), end)
+        result.add((span[1].casefold(), event[0].strip().casefold() if event else ""))
+    return result
+
+
 def _lost_condition(line: str, quote: str) -> str | None:
     if any(term.search(line) and not term.search(quote) for term in _DELIVERY_TERMS):
         return _DELIVERY_ERROR
-    durations = _DURATION.findall(line.casefold())
-    if durations:
-        # A duration by itself does not establish when the clock starts. A shortened
-        # paraphrase can change the triggering event even with an unchanged number.
-        original = _canonical(quote)
-        events = _START_EVENT.findall(original)
-        if not set(durations) <= set(_DURATION.findall(original.casefold())) or (
-            events and not any(event.casefold() in line.casefold() for event in events)
-        ):
-            return _TIME_ERROR
+    deadlines = _deadlines(line)
+    if deadlines and not deadlines <= _deadlines(quote):
+        return _TIME_ERROR
     if (
         re.search(r"могут быть приложены|вправе приложить", quote, re.I)
         and re.search(r"прилож|прикреп|с копи|представ.{0,20}копи", line, re.I)

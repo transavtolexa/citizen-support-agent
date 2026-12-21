@@ -526,3 +526,17 @@ def test_delivery_and_start_event_must_be_supported_even_on_model_pass(text, quo
     assert (draft.status == "READY") is ready
     if not ready:
         assert not draft.text and not draft.sources
+
+
+def test_adjacent_deadlines_can_be_cited_separately_but_not_interchanged():
+    from citizen_support.agent.evidence import _lost_condition
+
+    quote = (
+        "Документы принимаются в течение 2 дней с момента доставки "
+        "и проверяются в течение 4 дней со дня принятия."
+    )
+    assert _lost_condition("Приём в течение 2 дней с момента доставки.", quote) is None
+    assert _lost_condition("Проверка в течение 4 дней со дня принятия.", quote) is None
+    assert _lost_condition("Проверка в течение 4 дней с момента доставки.", quote)
+    assert _lost_condition("Приём в течение 2 дней со дня принятия.", quote)
+    assert _lost_condition("Приём в течение 2 дней.", quote)
