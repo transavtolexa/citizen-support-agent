@@ -453,3 +453,51 @@ async def test_partial_configuration_is_not_free_simulation(
     monkeypatch.setattr(settings, configured, SecretStr("fake"))
     session = (await user.get("session")).json()
     assert session["demo"] and not session["simulation_only"]
+
+
+async def test_read_cursor_and_event_stream_access(clients, monkeypatch):
+    from citizen_support.api import events
+
+    guest, other, _ = clients
+    root = "http://local.test"
+    monkeypatch.setattr(events, "ready", asyncio.Event())
+    assert (await guest.get(root + "/health")).status_code == 503
+    for client, route in [(guest, "events"), (other, "operator/events")]:
+        res = await client.get(route)
+        assert res.status_code == 200 and res.text == "retry: 2000\n\n"
+        assert res.headers["cache-control"] == "no-store"
+    assert (await guest.get("operator/events")).status_code == 401
+    events.ready.set()
+    assert (await guest.get(root + "/health")).status_code == 200
+    assert "citizen_streams" in (await guest.get(root + "/metrics")).text
+    cid = (await post(guest, "conversations")).json()["id"]
+    prefix = f"conversations/{cid}"
+    assert (await post(guest, prefix + "/messages", text="Как заплатить налоги онлайн?")).is_success
+    await step()
+    url = prefix + "/messages"
+    page = (await guest.get(url)).json()
+    assert page["conversation"]["unread"]
+    latest = page["items"][-1]["id"]
+    assert (await post(other, prefix + "/read", message_id=latest)).status_code == 404
+    assert (await post(guest, prefix + "/read", message_id=page["items"][0]["id"])).is_success
+    assert (await guest.get(url)).json()["conversation"]["unread"]
+    assert (await post(guest, prefix + "/read", message_id=latest)).is_success
+    assert not (await guest.get(url)).json()["conversation"]["unread"]
+    await post(guest, prefix + "/close")
+
+
+async def test_concurrent_replay_and_cross_site_write(clients):
+    guest, *_ = clients
+    key = str(uuid4())
+    result = await asyncio.gather(*(post(guest, "conversations", key=key) for _ in range(5)))
+    assert all(r.is_success for r in result)
+    assert len({r.json()["id"] for r in result}) == 1
+    url = f"conversations/{result[0].json()['id']}"
+    wrong = await guest.post(
+        url + "/messages",
+        json={"text": "Сообщение"},
+        headers={"Idempotency-Key": str(uuid4()), "Sec-Fetch-Site": "cross-site"},
+    )
+    assert wrong.status_code == 403
+    assert not (await guest.get(url + "/messages")).json()["items"]
+    assert (await guest.post(url + "/read", json={})).status_code == 422
