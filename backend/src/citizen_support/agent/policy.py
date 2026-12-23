@@ -257,6 +257,12 @@ def make_task(intent: Intent, task_id: int, previous: Task | None = None) -> Tas
         intent.subcategory = "INCIDENT"
         level, reason = previous.priority, previous.priority_reason
         intent.action = "incident"
+    # Keep the internal refusal reason, but do not assign a public route to a refusal.
+    # An incident, including an earlier unresolved incident, takes precedence above.
+    if intent.action == "blocked":
+        intent = intent.model_copy(
+            update={"category": "OUT_OF_SCOPE", "subcategory": "OUT_OF_SCOPE"}
+        )
     task = Task(
         task_id=task_id,
         summary=intent.summary,

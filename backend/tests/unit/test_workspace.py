@@ -341,8 +341,12 @@ def test_research_blind_dispute_and_final_exports(coordinator: TestClient) -> No
     reviewer = start_role(coordinator, "review", "R1")
     item = reviewer.post("next").json()["current"]
     assert item["reference"]["tasks"][0]["facts"] == GOAL.facts
+    # The opaque 24-byte ticket can contain "M1" by chance. Check its shape
+    # separately and keep the disclosure check over the entire review payload.
+    assert isinstance(item["id"], str) and len(item["id"]) == 32
+    payload = {key: value for key, value in item.items() if key != "id"}
     assert all(
-        key not in str(item)
+        key not in str(payload)
         for key in ("seconds", "usage", "manual", "blind_id", "retrieved", "mode", "M1")
     )
     verdict = _verdict(item["id"])
